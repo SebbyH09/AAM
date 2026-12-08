@@ -66,6 +66,28 @@ const GROUP_BY_OPTIONS: { value: GroupBy; label: string; icon: typeof Box }[] = 
 
 const GROUP_BY_STORAGE_KEY = 'maintenance.groupBy'
 
+/** Desktop board columns, shortest interval first. */
+const FREQUENCY_COLUMNS: { value: string; label: string }[] = [
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'quarterly', label: 'Quarterly' },
+  { value: 'semi_annual', label: 'Semi-Annual' },
+  { value: 'annual', label: 'Annual' },
+  { value: 'custom', label: 'Custom' },
+  { value: 'one_time', label: 'One-Time' },
+]
+
+/** A frequency column on the desktop board, its plans clustered under category/group headings when grouped. */
+interface FrequencyColumn {
+  value: string
+  label: string
+  planCount: number
+  overdueCount: number
+  urgentCount: number
+  clusters: { key: string; name: string; plans: Plan[] }[]
+}
+
 /** A heading on the Maintenance page bundling several assets, e.g. every Analytical instrument. */
 interface PlanSection {
   key: string
@@ -295,6 +317,55 @@ export default function MaintenanceClient({ plans, groups }: MaintenanceClientPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assetCards, groupBy, groupNames, checklistEdits])
 
+  // Desktop board: one column per frequency that has plans.
+  const frequencyColumns = useMemo((): FrequencyColumn[] => {
+    const clusterOf = (plan: Plan): { key: string; name: string } => {
+      if (groupBy === 'category') {
+        return plan.assets?.category ? { key: plan.assets.category, name: plan.assets.category } : { key: '_none', name: 'Uncategorized' }
+      }
+      if (groupBy === 'group') {
+        const groupId = plan.assets?.group_id
+        return groupId && groupNames.has(groupId) ? { key: groupId, name: groupNames.get(groupId)! } : { key: '_none', name: 'Not in a group' }
+      }
+      return { key: '_all', name: '' }
+    }
+    const known = new Set(FREQUENCY_COLUMNS.map((c) => c.value))
+    const columns: FrequencyColumn[] = []
+    for (const { value, label } of FREQUENCY_COLUMNS) {
+      // Anything with an unrecognised frequency lands in Custom rather than disappearing.
+      const columnPlans = filtered
+        .filter((p) => p.frequency === value || (value === 'custom' && !known.has(p.frequency)))
+        .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date))
+      if (columnPlans.length === 0) continue
+      const clusters = new Map<string, { key: string; name: string; plans: Plan[] }>()
+      let overdueCount = 0
+      let urgentCount = 0
+      for (const plan of columnPlans) {
+        const dueStatus = getDueStatus(plan.next_due_date)
+        if (dueStatus === 'overdue') overdueCount++
+        if (dueStatus === 'urgent') urgentCount++
+        const { key, name } = clusterOf(plan)
+        const cluster = clusters.get(key) ?? { key, name, plans: [] }
+        cluster.plans.push(plan)
+        clusters.set(key, cluster)
+      }
+      columns.push({
+        value,
+        label,
+        planCount: columnPlans.length,
+        overdueCount,
+        urgentCount,
+        // Named clusters alphabetically; the catch-all bucket last.
+        clusters: [...clusters.values()].sort((a, b) => {
+          if (a.key === '_none') return 1
+          if (b.key === '_none') return -1
+          return a.name.localeCompare(b.name)
+        }),
+      })
+    }
+    return columns
+  }, [filtered, groupBy, groupNames])
+
   const toggleSection = (key: string) => {
     setCollapsedSections((prev) => {
       const next = new Set(prev)
@@ -478,6 +549,64 @@ export default function MaintenanceClient({ plans, groups }: MaintenanceClientPr
     )
   }
 
+  function renderPlanCard(plan: Plan) {
+    const badge = dueStatusBadge(plan.next_due_date)
+    const assetId = plan.assets?.id ?? plan.asset_id
+    return (
+      <div
+        key={plan.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => setDetailPlan(plan)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+          e.preventDefault()
+          setDetailPlan(plan)
+        }}
+        className="cursor-pointer rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 text-sm font-medium text-gray-900">{plan.name}</p>
+          <Badge className={`flex-shrink-0 ${statusColor(plan.priority)}`}>{plan.priority}</Badge>
+        </div>
+        {assetId ? (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setEquipmentAssetId(assetId) }}
+            className="mt-0.5 block max-w-full truncate text-left text-xs text-gray-500 hover:text-blue-600"
+          >
+            {plan.assets?.name ?? 'Unknown asset'}
+            {plan.assets?.asset_tag && <span className="text-gray-400"> · {plan.assets.asset_tag}</span>}
+          </button>
+        ) : (
+          <p className="mt-0.5 text-xs text-gray-500">Unassigned</p>
+        )}
+        {plan.frequency === 'custom' && plan.frequency_days && (
+          <p className="mt-0.5 text-xs text-gray-500">Every {plan.frequency_days} days</p>
+        )}
+        <ChecklistProgress steps={stepsOf(plan)} className="mt-1.5" />
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="whitespace-nowrap text-xs text-gray-600">{formatDate(plan.next_due_date)}</span>
+            <Badge className={`whitespace-nowrap ${badge.color}`}>{badge.label}</Badge>
+          </div>
+          <div className="flex flex-shrink-0 items-center gap-3" onClick={(e) => e.stopPropagation()}>
+            <button
+              onClick={() => setLoggingPlan(withLatestSteps(plan))}
+              className="inline-flex items-center gap-1 text-xs text-green-600 hover:text-green-800 cursor-pointer"
+            >
+              <Pointer className="h-3.5 w-3.5" />
+              Log
+            </button>
+            <Link href={`/maintenance/${plan.id}/edit`} className="text-xs text-blue-600 hover:text-blue-800">
+              Edit
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       {/* Filters */}
@@ -584,7 +713,46 @@ export default function MaintenanceClient({ plans, groups }: MaintenanceClientPr
           </Link>
         </div>
       ) : (
-        <div>
+        <>
+        {/* Desktop: one column per frequency */}
+        <div className="hidden lg:block">
+          <h3 className="mb-3 text-sm font-semibold text-gray-700">
+            {filtered.length} plan{filtered.length === 1 ? '' : 's'} • {frequencyColumns.length} frequenc{frequencyColumns.length === 1 ? 'y' : 'ies'}
+          </h3>
+          <div className="flex items-start gap-4 overflow-x-auto pb-2">
+            {frequencyColumns.map((column) => (
+              <section key={column.value} className="flex min-w-72 flex-1 flex-col rounded-xl border border-gray-200 bg-gray-50">
+                <div className="flex items-center justify-between gap-2 border-b border-gray-200 px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-gray-900">{column.label}</span>
+                    <span className="rounded-full bg-gray-200 px-2 py-0.5 text-xs text-gray-600">{column.planCount}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {column.overdueCount > 0 && (
+                      <Badge className="bg-red-100 text-red-800">{column.overdueCount} overdue</Badge>
+                    )}
+                    {column.urgentCount > 0 && (
+                      <Badge className="bg-orange-100 text-orange-800">{column.urgentCount} soon</Badge>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-3 p-2">
+                  {column.clusters.map((cluster) => (
+                    <div key={cluster.key} className="space-y-2">
+                      {cluster.name && (
+                        <p className="px-1 pt-1 text-xs font-medium uppercase tracking-wider text-gray-500">{cluster.name}</p>
+                      )}
+                      {cluster.plans.map(renderPlanCard)}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        </div>
+
+        {/* Mobile and tablet: the asset list */}
+        <div className="lg:hidden">
           <h3 className="mb-3 text-sm font-semibold text-gray-700">
             {groupBy === 'asset'
               ? `Assets with Maintenance Plans (${assetCards.length})`
@@ -635,6 +803,7 @@ export default function MaintenanceClient({ plans, groups }: MaintenanceClientPr
             </div>
           )}
         </div>
+        </>
       )}
 
       {equipmentAssetId && (() => {
