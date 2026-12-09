@@ -38,6 +38,7 @@ export const CONFIGURABLE_PAGES: AppPage[] = [
   { href: '/parts', name: 'Parts Inventory', defaultVisible: true },
   { href: '/budgets', name: 'Budgets', defaultVisible: false },
   { href: '/reports', name: 'Reports', defaultVisible: true },
+  { href: '/inventory', name: 'Inventory Manager', defaultVisible: true },
 ]
 
 /** Pages only admins can ever reach, regardless of settings. */
