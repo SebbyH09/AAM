@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "migrate:inventory": "node scripts/migrate-inventory-from-mongo.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",
@@ -17,8 +18,12 @@
     "@supabase/supabase-js": "^2.98.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
+    "imapflow": "^1.7.8",
     "lucide-react": "^0.577.0",
+    "mailparser": "^3.15.2",
     "next": "16.1.6",
+    "pdf-parse": "^2.4.5",
+    "pdfjs-dist": "^5.4.296",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "resend": "^6.9.3",
@@ -27,11 +32,13 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
+    "mongodb": "^6.22.0",
     "tailwindcss": "^4",
     "typescript": "5.9.3"
   }

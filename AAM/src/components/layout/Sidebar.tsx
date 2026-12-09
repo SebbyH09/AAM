@@ -10,7 +10,6 @@ import {
   ClipboardList,
   Clock,
   Bell,
-  Settings,
   Package,
   LogOut,
   X,
@@ -22,7 +21,18 @@ import {
   BarChart3,
   ChevronDown,
   SlidersHorizontal,
+  Boxes,
+  PackageMinus,
+  ShoppingCart,
+  ClipboardCheck,
+  Upload,
+  Receipt,
+  MapPin,
+  RefreshCw,
+  History,
+  TrendingUp,
 } from 'lucide-react'
+import AppSwitcher, { currentApp } from './AppSwitcher'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
@@ -70,6 +80,39 @@ const analyticsNavigation: NavItem[] = [
 
 const adminNavigation: NavItem[] = [
   { name: 'Settings', href: '/settings', icon: SlidersHorizontal },
+]
+
+// ── Inventory Manager ──
+const inventoryNavigation: NavItem[] = [
+  { name: 'Dashboard', href: '/inventory', icon: LayoutDashboard },
+  { name: 'Inventory', href: '/inventory/items', icon: Boxes },
+  { name: 'Consume', href: '/inventory/consume', icon: PackageMinus },
+  {
+    name: 'Orders',
+    href: '/inventory/orders',
+    icon: ShoppingCart,
+    children: [
+      { name: 'New Order', href: '/inventory/orders/new' },
+      { name: 'Order Cart', href: '/inventory/orders/cart' },
+      { name: 'Open Orders', href: '/inventory/orders/open' },
+      { name: 'Receive Order', href: '/inventory/orders/receive' },
+      { name: 'Incoming POs', href: '/inventory/orders/incoming' },
+    ],
+  },
+  { name: 'Cycle Counts', href: '/inventory/cycle-counts', icon: ClipboardCheck },
+]
+
+const inventoryManageNavigation: NavItem[] = [
+  { name: 'Quotes', href: '/inventory/quotes', icon: Receipt },
+  { name: 'Locations', href: '/inventory/locations', icon: MapPin },
+  { name: 'Update Items', href: '/inventory/update', icon: RefreshCw },
+  { name: 'Upload', href: '/inventory/upload', icon: Upload },
+]
+
+const inventoryAnalyticsNavigation: NavItem[] = [
+  { name: 'History', href: '/inventory/history', icon: History },
+  { name: 'Analytics', href: '/inventory/analytics', icon: TrendingUp },
+  { name: 'Settings', href: '/inventory/settings', icon: SlidersHorizontal },
 ]
 
 interface SidebarProps {
@@ -149,7 +192,10 @@ export default function Sidebar({ onClose, userRole, hiddenPages }: SidebarProps
 
     if (item.href !== '/' && isPathHidden(item.href, hiddenPages)) return null
 
-    const isActive = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)
+    const isActive =
+      item.href === '/' || item.href === '/inventory'
+        ? pathname === item.href
+        : pathname === item.href || pathname.startsWith(`${item.href}/`)
     return (
       <Link
         key={item.name}
@@ -168,25 +214,27 @@ export default function Sidebar({ onClose, userRole, hiddenPages }: SidebarProps
     )
   }
 
-  const sections: { title: string; items: NavItem[] }[] = [
-    { title: 'Asset Manager', items: assetNavigation },
-    { title: 'Operations', items: operationsNavigation },
-    { title: 'Resources', items: resourcesNavigation },
-    { title: 'Analytics', items: analyticsNavigation },
-    ...(isAdmin ? [{ title: 'Administration', items: adminNavigation }] : []),
-  ]
+  const app = currentApp(pathname)
+  const sections: { title: string; items: NavItem[] }[] =
+    app === 'inventory'
+      ? [
+          { title: 'Inventory Manager', items: inventoryNavigation },
+          { title: 'Manage', items: inventoryManageNavigation },
+          { title: 'Insights', items: inventoryAnalyticsNavigation },
+        ]
+      : [
+          { title: 'Asset Manager', items: assetNavigation },
+          { title: 'Operations', items: operationsNavigation },
+          { title: 'Resources', items: resourcesNavigation },
+          { title: 'Analytics', items: analyticsNavigation },
+          ...(isAdmin ? [{ title: 'Administration', items: adminNavigation }] : []),
+        ]
 
   return (
     <div className="flex h-full w-64 flex-col bg-slate-900">
       {/* Logo */}
-      <div className="flex h-16 items-center gap-3 border-b border-slate-700 px-6">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600">
-          <Settings className="h-5 w-5 text-white" />
-        </div>
-        <div className="flex-1">
-          <p className="text-sm font-semibold text-white">Asset Manager</p>
-          <p className="text-xs text-slate-400">Service & Maintenance</p>
-        </div>
+      <div className="flex h-16 items-center gap-2 border-b border-slate-700 px-4">
+        <AppSwitcher pathname={pathname} hiddenPages={hiddenPages} onNavigate={onClose} />
         {onClose && (
           <button
             onClick={onClose}
