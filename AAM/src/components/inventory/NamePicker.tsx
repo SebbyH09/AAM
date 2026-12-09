@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { getRememberedName, rememberName } from '@/lib/inventory/cart'
 import { cn } from '@/lib/utils'
 
@@ -23,18 +23,18 @@ interface NamePickerProps {
 }
 
 export default function NamePicker({ people, linkedName, value, onChange, invalid, className }: NamePickerProps) {
-  const [initialised, setInitialised] = useState(false)
+  const initialised = useRef(false)
 
   useEffect(() => {
-    if (initialised) return
-    setInitialised(true)
+    if (initialised.current) return
+    initialised.current = true
     if (linkedName) {
       onChange(linkedName)
       return
     }
     const last = getRememberedName()
     if (!value && last && people.includes(last)) onChange(last)
-  }, [initialised, linkedName, people, value, onChange])
+  }, [linkedName, people, value, onChange])
 
   if (linkedName) {
     return (
