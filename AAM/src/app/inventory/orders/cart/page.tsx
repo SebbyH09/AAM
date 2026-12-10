@@ -4,6 +4,7 @@ import { getActor, getInventorySettings } from '@/lib/inventory/server'
 import { fetchAllRows, peopleNames } from '@/lib/inventory/orders'
 import type { InvItem } from '@/types/inventory'
 import OrderCartClient, { type InventoryIndex } from './OrderCartClient'
+import RequisitionCartPanel from '@/components/inventory/RequisitionCartPanel'
 
 export const dynamic = 'force-dynamic'
 
@@ -59,6 +60,7 @@ export default async function OrderCartPage() {
     <div>
       <Header title="Order Cart" subtitle="Review quantities and variants, then submit your order" />
       <div className="p-4 sm:p-6">
+        <RequisitionCartPanel />
         <OrderCartClient index={index} error={error} people={people} linkedName={linkedName} />
       </div>
     </div>

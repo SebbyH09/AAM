@@ -272,3 +272,54 @@ export interface InvPurchaseOrder {
   email_received_at: string | null
   created_at: string
 }
+
+// ─────────────────────────────────────────────
+// Requisitions parsed from order emails received through Resend
+// ─────────────────────────────────────────────
+
+export type InvRequisitionCartStatus = 'tracked' | 'pending' | 'in_cart' | 'dismissed'
+
+export interface InvRequisition {
+  id: string
+  requisition_number: string
+  cart_number: string | null
+  company: string | null
+  submitted_by: string | null
+  submitted_date: string | null
+  submitted_time: string | null
+  vendor: string | null
+  total: number | null
+  currency: string
+  approval_note: string | null
+  source: 'email' | 'manual'
+  resend_email_id: string | null
+  email_subject: string | null
+  email_from: string | null
+  email_received_at: string | null
+  raw_text: string | null
+  created_at: string
+}
+
+export interface InvRequisitionLine {
+  id: string
+  requisition_id: string
+  line_number: number | null
+  quantity: number | null
+  part_number: string | null
+  description: string | null
+  date_needed: string | null
+  unit_price: number | null
+  amount: number | null
+  department: string | null
+  gl_account: string | null
+  program: string | null
+  vendor: string | null
+  submitted_by: string | null
+  matched_item_id: string | null
+  matched_variant: string | null
+  cart_status: InvRequisitionCartStatus
+  cart_updated_at: string | null
+  cart_updated_by: string | null
+  sort_order: number
+  created_at: string
+}

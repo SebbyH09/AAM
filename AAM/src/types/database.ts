@@ -310,7 +310,7 @@ export interface DowntimeEvent {
 export interface NotificationRule {
   id: string
   name: string
-  type: 'contract_expiry' | 'maintenance_due' | 'repair_overdue' | 'inspection_due'
+  type: 'contract_expiry' | 'maintenance_due' | 'repair_overdue' | 'inspection_due' | 'weekly_digest'
   days_before: number
   email_to: string[]
   is_active: boolean

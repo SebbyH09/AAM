@@ -7,7 +7,7 @@ import { Modal } from '@/components/ui/Modal'
 import { Input, Select } from '@/components/ui/Input'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
-import { Bell, Plus, Send, Trash2, CheckCircle, XCircle, Search } from 'lucide-react'
+import { Bell, Plus, Send, Trash2, CheckCircle, XCircle, Search, CalendarDays, Eye } from 'lucide-react'
 import { formatDateTime } from '@/lib/utils'
 import { NotificationRule, NotificationLog } from '@/types/database'
 
@@ -21,9 +21,10 @@ const TYPE_OPTIONS = [
   { value: 'maintenance_due', label: 'Maintenance Due' },
   { value: 'repair_overdue', label: 'Repair Overdue' },
   { value: 'inspection_due', label: 'Inspection Due' },
+  { value: 'weekly_digest', label: 'Weekly Digest (Mondays)' },
 ]
 
-const TYPE_FILTERS = ['all', 'contract_expiry', 'maintenance_due', 'repair_overdue', 'inspection_due']
+const TYPE_FILTERS = ['all', 'contract_expiry', 'maintenance_due', 'repair_overdue', 'inspection_due', 'weekly_digest']
 const LOG_STATUS_FILTERS = ['all', 'sent', 'failed']
 
 export default function NotificationsClient({ rules: initialRules, logs }: NotificationsClientProps) {
@@ -33,6 +34,7 @@ export default function NotificationsClient({ rules: initialRules, logs }: Notif
   const [showAddModal, setShowAddModal] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendResult, setSendResult] = useState<string | null>(null)
+  const [sendingDigest, setSendingDigest] = useState(false)
   const [form, setForm] = useState({
     name: '',
     type: 'contract_expiry',
@@ -84,7 +86,7 @@ export default function NotificationsClient({ rules: initialRules, logs }: Notif
     const { data, error } = await supabase.from('notification_rules').insert({
       name: form.name,
       type: form.type as NotificationRule['type'],
-      days_before: parseInt(form.days_before),
+      days_before: form.type === 'weekly_digest' ? 0 : parseInt(form.days_before) || 0,
       email_to: emails,
       is_active: true,
     }).select().single()
@@ -120,15 +122,47 @@ export default function NotificationsClient({ rules: initialRules, logs }: Notif
     router.refresh()
   }
 
+  async function sendWeeklyDigest() {
+    if (!confirm('Send the weekly digest now to every active Weekly Digest rule?')) return
+    setSendingDigest(true)
+    setSendResult(null)
+    try {
+      const res = await fetch('/api/notifications/weekly-digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      setSendResult(data.message ?? data.error ?? 'Weekly digest sent')
+    } catch {
+      setSendResult('Failed to send weekly digest')
+    }
+    setSendingDigest(false)
+    router.refresh()
+  }
+
   return (
     <div className="space-y-6">
       {/* Actions */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button onClick={sendNotifications} loading={sending} variant="outline">
             <Send className="h-4 w-4" />
             Send Pending Notifications
           </Button>
+          <Button onClick={sendWeeklyDigest} loading={sendingDigest} variant="outline">
+            <CalendarDays className="h-4 w-4" />
+            Send Weekly Digest Now
+          </Button>
+          <a
+            href="/api/notifications/weekly-digest?preview=1"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:text-blue-700"
+          >
+            <Eye className="h-4 w-4" />
+            Preview digest
+          </a>
           {sendResult && (
             <span className="text-sm text-gray-600">{sendResult}</span>
           )}
@@ -147,8 +181,8 @@ export default function NotificationsClient({ rules: initialRules, logs }: Notif
             <h2 className="font-semibold text-gray-900">Notification Rules</h2>
           </div>
           <p className="mt-1 text-sm text-gray-500">
-            Configure when and how email alerts are sent. Trigger manually or schedule via a cron job at{' '}
-            <code className="bg-gray-100 px-1 rounded text-xs">/api/notifications/send</code>
+            Configure when and how email alerts are sent. Alerts run daily; Weekly Digest rules get a summary of
+            contract renewals, maintenance and PMs completed every Monday morning.
           </p>
         </div>
 
@@ -195,7 +229,9 @@ export default function NotificationsClient({ rules: initialRules, logs }: Notif
                     </Badge>
                   </div>
                   <p className="mt-0.5 text-xs text-gray-500">
-                    {rule.type.replace(/_/g, ' ')} • {rule.days_before === 0 ? 'On the day' : `${rule.days_before} days before`}
+                    {rule.type === 'weekly_digest'
+                      ? 'weekly digest • Mondays'
+                      : `${rule.type.replace(/_/g, ' ')} • ${rule.days_before === 0 ? 'On the day' : `${rule.days_before} days before`}`}
                   </p>
                   <p className="mt-0.5 text-xs text-gray-400">
                     Recipients: {rule.email_to.join(', ')}
@@ -293,14 +329,21 @@ export default function NotificationsClient({ rules: initialRules, logs }: Notif
           {error && <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-700">{error}</div>}
           <Input label="Rule Name *" value={form.name} onChange={set('name')} placeholder="e.g. Contract Expiry Alert" />
           <Select label="Trigger Type" value={form.type} onChange={set('type')} options={TYPE_OPTIONS} />
-          <Input
-            label="Days Before *"
-            type="number"
-            value={form.days_before}
-            onChange={set('days_before')}
-            min="0"
-            hint="Use 0 to send on the due date itself"
-          />
+          {form.type === 'weekly_digest' ? (
+            <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">
+              Sent every Monday morning: last week&apos;s contract renewals, PMs completed, other maintenance,
+              repairs and requisitions, plus what&apos;s due next.
+            </p>
+          ) : (
+            <Input
+              label="Days Before *"
+              type="number"
+              value={form.days_before}
+              onChange={set('days_before')}
+              min="0"
+              hint="Use 0 to send on the due date itself"
+            />
+          )}
           <Input
             label="Email Recipients *"
             value={form.email_to}

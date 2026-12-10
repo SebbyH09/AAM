@@ -7,12 +7,12 @@
       "schedule": "0 8 * * *"
     },
     {
-      "path": "/api/inventory/purchase-orders/poll",
-      "schedule": "0 12 * * *"
+      "path": "/api/notifications/weekly-digest",
+      "schedule": "0 13 * * 1"
     },
     {
-      "path": "/api/inventory/purchase-orders/cleanup",
-      "schedule": "0 6 * * *"
+      "path": "/api/inventory/inbound/sync",
+      "schedule": "0 12 * * *"
     }
   ]
 }

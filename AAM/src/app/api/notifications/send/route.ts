@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { addDays, format } from 'date-fns'
+import { sendEmail } from '@/lib/email/resend'
 
 function isAuthorized(request: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET
@@ -8,31 +9,6 @@ function isAuthorized(request: NextRequest): boolean {
   if (!cronSecret) return true
   const authHeader = request.headers.get('authorization')
   return authHeader === `Bearer ${cronSecret}`
-}
-
-// Email sending via Resend (or fallback to console log in dev)
-async function sendEmail(to: string, subject: string, html: string): Promise<boolean> {
-  const apiKey = process.env.RESEND_API_KEY
-  const from = process.env.NOTIFICATION_EMAIL_FROM ?? 'notifications@assetmanager.local'
-
-  if (!apiKey || apiKey === 'your-resend-api-key') {
-    console.log('[EMAIL NOTIFICATION]', { to, subject, html: html.slice(0, 200) })
-    return true // In dev, just log it
-  }
-
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ from, to, subject, html }),
-    })
-    return res.ok
-  } catch {
-    return false
-  }
 }
 
 function buildContractEmail(contract: any, daysLeft: number): string {
