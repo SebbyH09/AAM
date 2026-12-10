@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, CheckCircle2, ClipboardList, Download, History, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Download, History, X } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/utils'
@@ -184,6 +184,7 @@ export default function AnalyticsClient({
 
   // Refresh (debounced) whenever a filter changes, and mirror the filters in the URL.
   useEffect(() => {
+    // The combined analytics page opens on this tab, so it needs no `view` param
     const qs = urlQuery(filters)
     window.history.replaceState(window.history.state, '', window.location.pathname + (qs ? `?${qs}` : ''))
 
@@ -328,13 +329,6 @@ export default function AnalyticsClient({
           >
             <History className="h-4 w-4" />
             History log
-          </Link>
-          <Link
-            href="/inventory/orders/requisitions/analytics"
-            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-          >
-            <ClipboardList className="h-4 w-4" />
-            Requisition analytics
           </Link>
           <Button onClick={exportToExcel} loading={exporting} disabled={!data}>
             {!exporting && <Download className="h-4 w-4" />}

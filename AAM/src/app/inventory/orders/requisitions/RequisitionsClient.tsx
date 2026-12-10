@@ -283,7 +283,7 @@ export default function RequisitionsClient({
           Export CSV
         </Button>
         <Link
-          href="/inventory/orders/requisitions/analytics"
+          href="/inventory/analytics?view=requisitions"
           className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
           <BarChart3 className="h-4 w-4" />

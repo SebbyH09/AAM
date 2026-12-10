@@ -36,6 +36,12 @@ export async function GET(request: Request) {
     }
   }
 
+  // A set-password link that failed (expired, used, or opened in another
+  // browser) goes back to that page so the person can ask for a new one.
+  if (redirectTo.startsWith('/set-password')) {
+    return NextResponse.redirect(`${origin}/set-password?error=expired`)
+  }
+
   // If no code or error, redirect to login
   return NextResponse.redirect(`${origin}/login`)
 }

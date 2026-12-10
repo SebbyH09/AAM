@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/Badge'
 import { formatDate } from '@/lib/utils'
 import { AssetCategory, RolePageAccess } from '@/types/database'
 import { ADMIN_ROLE, CONFIGURABLE_PAGES, CONFIGURABLE_ROLES, ROLES } from '@/lib/permissions'
-import { AlertTriangle, ArrowDown, ArrowUp, Check, Edit, Plus, Tags, Trash2, Users, Eye, X } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowUp, Check, Edit, Link2, Plus, Tags, Trash2, Users, Eye, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 type Tab = 'categories' | 'access' | 'users'
@@ -410,6 +410,19 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
   const [users, setUsers] = useState<AppUser[] | null>(null)
   const [error, setError] = useState('')
   const [savingId, setSavingId] = useState<string | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+
+  /** Copies the set-password page link, with the person's email filled in. */
+  async function copySetupLink(email?: string) {
+    const url = `${window.location.origin}/set-password${email ? `?email=${encodeURIComponent(email)}` : ''}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(email ?? '')
+      setTimeout(() => setCopied((c) => (c === (email ?? '') ? null : c)), 2000)
+    } catch {
+      window.prompt('Copy this link:', url)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -443,11 +456,24 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
 
   return (
     <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="border-b border-gray-200 px-6 py-4">
-        <h2 className="font-semibold text-gray-900">Users</h2>
-        <p className="text-sm text-gray-500">
-          Assign each person a role. What each role can see is set on the Page Access tab.
-        </p>
+      <div className="flex flex-col gap-3 border-b border-gray-200 px-6 py-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="font-semibold text-gray-900">Users</h2>
+          <p className="text-sm text-gray-500">
+            Assign each person a role. What each role can see is set on the Page Access tab.
+          </p>
+          <p className="mt-1 text-sm text-gray-500">
+            After adding someone, send them the set-password link so they can choose their password.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => copySetupLink()}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+        >
+          {copied === '' ? <Check className="h-4 w-4 text-green-600" /> : <Link2 className="h-4 w-4" />}
+          {copied === '' ? 'Copied' : 'Copy set-password link'}
+        </button>
       </div>
 
       {error && (
@@ -480,7 +506,22 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
                       </p>
                       {u.name && <p className="text-xs text-gray-500">{u.email}</p>}
                     </td>
-                    <td className="px-6 py-3 text-sm text-gray-600">{u.last_sign_in_at ? formatDate(u.last_sign_in_at) : 'Never'}</td>
+                    <td className="px-6 py-3 text-sm text-gray-600">
+                      {u.last_sign_in_at ? (
+                        formatDate(u.last_sign_in_at)
+                      ) : (
+                        <span className="flex flex-wrap items-center gap-x-2">
+                          Never
+                          <button
+                            type="button"
+                            onClick={() => copySetupLink(u.email)}
+                            className="text-xs font-medium text-blue-600 hover:underline"
+                          >
+                            {copied === u.email ? 'Link copied' : 'Copy setup link'}
+                          </button>
+                        </span>
+                      )}
+                    </td>
                     <td className="px-6 py-3">
                       <select
                         value={u.role}
