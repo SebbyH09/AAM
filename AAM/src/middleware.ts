@@ -2,15 +2,15 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { ADMIN_ONLY_PAGES, CONFIGURABLE_PAGES, getHiddenPages, isPathHidden } from '@/lib/permissions'
 
-// Called without a user session: the inbox sync and weekly digest by Vercel
-// cron (they check CRON_SECRET or a signed-in user themselves) and the Resend
-// inbound webhook (checks the webhook signature).
+// Called without a user session: the Resend inbound webhook (checks the
+// webhook signature) and the Vercel Schedules functions under /api/schedules
+// (private `schedule/v1beta` functions that only the scheduler can invoke;
+// listed so the login redirect never gets in their way).
 const publicRoutes = [
   '/login',
   '/auth/callback',
   '/api/inventory/inbound/resend',
-  '/api/inventory/inbound/sync',
-  '/api/notifications/weekly-digest',
+  '/api/schedules/',
 ]
 const restrictablePages = [...CONFIGURABLE_PAGES.map((p) => p.href), ...ADMIN_ONLY_PAGES]
 

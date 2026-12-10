@@ -8,7 +8,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDays, format } from 'date-fns'
-import { escapeHtml } from '@/lib/email/resend'
+import { escapeHtml, sendEmail } from '@/lib/email/resend'
 
 const BRAND = '#2d3894'
 
@@ -364,4 +364,88 @@ export function buildWeeklyDigestHtml(d: WeeklyDigestData): string {
     </div>
     <p style="color:#6b7183;font-size:12px;margin-top:16px;text-align:center;">Asset Manager weekly digest · manage recipients on the Notifications page</p>
   </div>`
+}
+
+// ─────────────────────────────────────────────
+// Sending
+// ─────────────────────────────────────────────
+
+/** Don't send a recipient a second digest within this many days (retried runs, button clicks). */
+const RESEND_GUARD_DAYS = 6
+
+export interface DigestSendResult {
+  message: string
+  sent: number
+  failed: number
+  skipped: number
+}
+
+/**
+ * Email the digest to every recipient of an active 'weekly_digest' rule.
+ * Unless `force`, recipients already sent one in the last 6 days are skipped.
+ */
+export async function sendWeeklyDigest(
+  supabase: SupabaseClient,
+  { force = false, now = new Date() }: { force?: boolean; now?: Date } = {},
+): Promise<DigestSendResult> {
+  const data = await collectWeeklyDigest(supabase, now)
+  const subject = digestSubject(data)
+  const html = buildWeeklyDigestHtml(data)
+
+  const { data: rules, error } = await supabase
+    .from('notification_rules')
+    .select('id, email_to')
+    .eq('type', 'weekly_digest')
+    .eq('is_active', true)
+  if (error) throw new Error(error.message)
+
+  // recipient → rule id (first rule that lists them)
+  const recipients = new Map<string, string>()
+  for (const rule of (rules ?? []) as { id: string; email_to: string[] }[]) {
+    for (const email of rule.email_to ?? []) {
+      const key = email.trim().toLowerCase()
+      if (key && !recipients.has(key)) recipients.set(key, rule.id)
+    }
+  }
+  if (recipients.size === 0) {
+    return { message: 'No active weekly digest rules — add one on the Notifications page.', sent: 0, failed: 0, skipped: 0 }
+  }
+
+  const since = new Date(now.getTime() - RESEND_GUARD_DAYS * 86_400_000).toISOString()
+  let sent = 0
+  let failed = 0
+  let skipped = 0
+  for (const [email, ruleId] of recipients) {
+    if (!force) {
+      const { count } = await supabase
+        .from('notification_log')
+        .select('*', { count: 'exact', head: true })
+        .eq('type', 'weekly_digest')
+        .eq('recipient', email)
+        .eq('status', 'sent')
+        .gte('sent_at', since)
+      if ((count ?? 0) > 0) {
+        skipped++
+        continue
+      }
+    }
+    const ok = await sendEmail(email, subject, html)
+    await supabase.from('notification_log').insert({
+      rule_id: ruleId,
+      type: 'weekly_digest',
+      subject,
+      recipient: email,
+      related_type: 'weekly_digest',
+      status: ok ? 'sent' : 'failed',
+    })
+    if (ok) sent++
+    else failed++
+  }
+
+  return {
+    message: `Weekly digest: ${sent} sent, ${failed} failed${skipped ? `, ${skipped} already sent this week` : ''}`,
+    sent,
+    failed,
+    skipped,
+  }
 }

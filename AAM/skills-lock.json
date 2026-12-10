@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "vercel-schedules": {
+      "commit": "da184e1938fcaa2c2740f09d43e0f8b09f89cfb5",
+      "computedHash": "facae23bf4a18a45073c7fb4b08899990403eeb519416879b1370059d119e89e",
+      "skillPath": "skills/vercel-schedules/SKILL.md",
+      "source": "vercel/vercel-plugin",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
