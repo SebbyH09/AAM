@@ -54,7 +54,9 @@ function addLinesToLocalCart(lines: PendingRequisitionLine[]) {
       vendor: item.vendor || '',
       catalog: item.catalog || '',
       quantity: qty,
-      cost: Number(item.cost) || Number(line.unit_price) || 0,
+      // What the requisition is paying (a confirmed one-time increase, a
+      // cheaper alternative…), else the item's price
+      cost: Number(line.unit_price) || Number(item.cost) || 0,
       currentQty: Number(item.current_quantity) || 0,
       minQty: Number(item.minimum_quantity) || 0,
       maxQty: Number(item.maximum_quantity) || 0,

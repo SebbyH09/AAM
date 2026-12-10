@@ -52,15 +52,23 @@ export async function PATCH(request: Request) {
   try {
     const supabase = await createClient()
     const { actor } = await getActor(supabase)
-    let query = supabase
-      .from('inv_requisition_lines')
-      .update({ cart_status: status, cart_updated_at: new Date().toISOString(), cart_updated_by: actor })
-      .in('id', ids)
-      .not('matched_item_id', 'is', null)
-    // Pulling into a cart only claims lines still waiting, so two people can't
-    // both add the same line.
-    if (status === 'in_cart') query = query.eq('cart_status', 'pending')
-    const { data, error } = await query.select('id')
+    const run = (checkPrice: boolean) => {
+      let query = supabase
+        .from('inv_requisition_lines')
+        .update({ cart_status: status, cart_updated_at: new Date().toISOString(), cart_updated_by: actor })
+        .in('id', ids)
+        .not('matched_item_id', 'is', null)
+      // Pulling into a cart only claims lines still waiting, so two people can't
+      // both add the same line. A price increase must be confirmed first.
+      if (status === 'in_cart') {
+        query = query.eq('cart_status', 'pending')
+        if (checkPrice) query = query.neq('price_status', 'pending')
+      }
+      return query.select('id')
+    }
+    let { data, error } = await run(true)
+    // Before add_requisition_analytics_and_pricing.sql there is no price_status
+    if (error && status === 'in_cart' && /price_status/.test(error.message)) ({ data, error } = await run(false))
     if (error) throw new Error(error.message)
     const updatedIds = ((data ?? []) as { id: string }[]).map((r) => r.id)
     return NextResponse.json({ updated: updatedIds.length, ids: updatedIds })

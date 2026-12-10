@@ -3,12 +3,15 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ClipboardPaste, Download, RefreshCw, Search } from 'lucide-react'
+import { BarChart3, ClipboardPaste, Download, PackagePlus, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { cn, formatDate } from '@/lib/utils'
 import { formatMoney } from '@/lib/inventory/ordersShared'
-import type { InvRequisitionCartStatus } from '@/types/inventory'
+import type { InvCategory, InvRequisitionCartStatus, InvRequisitionPriceStatus } from '@/types/inventory'
+import { comparePeople, displayName, PRICE_STATUS_LABEL, splitPersonName, type NameOrder } from '@/lib/inventory/requisitions/shared'
+import { AddToInventoryModal, type PickableItem } from '@/components/inventory/requisitions/AddToInventoryModal'
+import { PriceReviewModal } from '@/components/inventory/requisitions/PriceReviewModal'
 
 export interface RequisitionLineRow {
   id: string
@@ -24,6 +27,14 @@ export interface RequisitionLineRow {
   program: string | null
   vendor: string | null
   submitted_by: string | null
+  // From add_requisition_analytics_and_pricing.sql (missing until it is run)
+  submitted_first_name?: string | null
+  submitted_last_name?: string | null
+  reference_price?: number | null
+  price_difference?: number | null
+  price_impact?: number | null
+  price_status?: InvRequisitionPriceStatus | null
+  price_reviewed_by?: string | null
   matched_item_id: string | null
   matched_variant: string | null
   cart_status: InvRequisitionCartStatus
@@ -33,7 +44,9 @@ export interface RequisitionLineRow {
   inv_items: { item: string } | null
 }
 
-type Filter = 'all' | 'matched' | 'unmatched' | 'pending'
+type Filter = 'all' | 'matched' | 'unmatched' | 'pending' | 'price'
+type Sort = 'newest' | 'first' | 'last' | 'amount'
+const FILTERS: Filter[] = ['all', 'matched', 'unmatched', 'pending', 'price']
 type Msg = { type: 'success' | 'error'; text: string } | null
 
 const STATUS_LABEL: Record<InvRequisitionCartStatus, { text: string; cls: string }> = {
@@ -47,16 +60,59 @@ function lineAmount(l: RequisitionLineRow): number {
   return Number(l.amount ?? (Number(l.unit_price) || 0) * (Number(l.quantity) || 0)) || 0
 }
 
+function personOf(l: RequisitionLineRow) {
+  if (l.submitted_first_name || l.submitted_last_name) {
+    return { first: l.submitted_first_name ?? null, last: l.submitted_last_name ?? null, full: l.submitted_by }
+  }
+  return { ...splitPersonName(l.submitted_by), full: l.submitted_by }
+}
+
+const PRICE_CLS: Record<InvRequisitionPriceStatus, string> = {
+  none: '',
+  saving: 'bg-green-100 text-green-800',
+  pending: 'bg-amber-100 text-amber-800 ring-1 ring-amber-300',
+  one_time: 'bg-orange-100 text-orange-800',
+  new_primary: 'bg-blue-100 text-blue-800',
+  ignored: 'bg-gray-100 text-gray-500',
+}
+
+function signedMoney(n: number): string {
+  return `${n > 0 ? '+' : n < 0 ? '−' : ''}${formatMoney(Math.abs(n))}`
+}
+
 function csvCell(v: unknown): string {
   const s = v == null ? '' : String(v)
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-export default function RequisitionsClient({ lines, error }: { lines: RequisitionLineRow[]; error: string | null }) {
+export default function RequisitionsClient({
+  lines,
+  error,
+  migrationNeeded = false,
+  items,
+  categories,
+  defaults,
+  initialFilter = '',
+  initialSearch = '',
+}: {
+  lines: RequisitionLineRow[]
+  error: string | null
+  migrationNeeded?: boolean
+  items: PickableItem[]
+  categories: InvCategory[]
+  defaults: { minQuantity: number; maxQuantity: number }
+  initialFilter?: string
+  initialSearch?: string
+}) {
   const router = useRouter()
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
+  const [search, setSearch] = useState(initialSearch)
+  const [filter, setFilter] = useState<Filter>(FILTERS.includes(initialFilter as Filter) ? (initialFilter as Filter) : 'all')
   const [department, setDepartment] = useState('')
+  const [submitter, setSubmitter] = useState('')
+  const [sort, setSort] = useState<Sort>('newest')
+  const [adding, setAdding] = useState<RequisitionLineRow | null>(null)
+  const [reviewing, setReviewing] = useState<RequisitionLineRow | null>(null)
+  const nameOrder: NameOrder = sort === 'last' ? 'last' : 'first'
   const [checking, setChecking] = useState(false)
   const [toolMsg, setToolMsg] = useState<Msg>(null)
   const [showImport, setShowImport] = useState(false)
@@ -69,13 +125,24 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
     [lines],
   )
 
+  const submitters = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof personOf>>()
+    for (const l of lines) {
+      const key = (l.submitted_by || '').trim()
+      if (key && !map.has(key)) map.set(key, personOf(l))
+    }
+    return [...map.entries()].sort((a, b) => comparePeople(a[1], b[1], nameOrder))
+  }, [lines, nameOrder])
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return lines.filter((l) => {
+    const out = lines.filter((l) => {
       if (filter === 'matched' && !l.matched_item_id) return false
       if (filter === 'unmatched' && l.matched_item_id) return false
       if (filter === 'pending' && l.cart_status !== 'pending') return false
+      if (filter === 'price' && l.price_status !== 'pending') return false
       if (department && l.department !== department) return false
+      if (submitter && (l.submitted_by || '').trim() !== submitter) return false
       if (!q) return true
       return [
         l.part_number,
@@ -89,12 +156,26 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
         l.inv_items?.item,
       ].some((v) => v && v.toLowerCase().includes(q))
     })
-  }, [lines, search, filter, department])
+    if (sort === 'first' || sort === 'last') {
+      // Stable: keeps newest-first within each person
+      out.sort((a, b) => comparePeople(personOf(a), personOf(b), sort))
+    } else if (sort === 'amount') {
+      out.sort((a, b) => lineAmount(b) - lineAmount(a))
+    }
+    return out
+  }, [lines, search, filter, department, submitter, sort])
 
   const total = visible.reduce((s, l) => s + lineAmount(l), 0)
   const matchedCount = lines.filter((l) => l.matched_item_id).length
   const pendingCount = lines.filter((l) => l.cart_status === 'pending').length
+  const priceCount = lines.filter((l) => l.price_status === 'pending').length
 
+  function actionDone(text: string) {
+    setAdding(null)
+    setReviewing(null)
+    setToolMsg({ type: 'success', text })
+    router.refresh()
+  }
   async function checkInbox() {
     setChecking(true)
     setToolMsg(null)
@@ -123,9 +204,13 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.message || 'Import failed')
-      const saved = (data.requisitions ?? []) as { requisition_number: string; lines: number; matched: number }[]
+      const saved = (data.requisitions ?? []) as { requisition_number: string; lines: number; matched: number; priceIncreases?: number }[]
       const dupes = (data.duplicates ?? []) as string[]
-      const parts = saved.map((r) => `${r.requisition_number}: ${r.lines} line(s), ${r.matched} matched`)
+      const parts = saved.map(
+        (r) =>
+          `${r.requisition_number}: ${r.lines} line(s), ${r.matched} matched` +
+          (r.priceIncreases ? `, ${r.priceIncreases} price increase(s) to confirm` : ''),
+      )
       if (dupes.length) parts.push(`already on file: ${dupes.join(', ')}`)
       setToolMsg({ type: 'success', text: `Imported. ${parts.join('; ')}.` })
       setShowImport(false)
@@ -139,12 +224,14 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
   }
 
   function exportCsv() {
-    const header = ['Received', 'Requisition', 'Line', 'Submitted by', 'Vendor', 'Qty', 'Part #', 'Description', 'Unit price', 'Amount', 'Department', 'GL account', 'Program', 'Date needed', 'Inventory item', 'Cart status']
+    const header = ['Received', 'Requisition', 'Line', 'Submitted by', 'First name', 'Last name', 'Vendor', 'Qty', 'Part #', 'Description', 'Unit price', 'Amount', 'Department', 'GL account', 'Program', 'Date needed', 'Inventory item', 'Variant', 'Cart status', 'Inventory price', 'Price difference / unit', 'Price impact', 'Price status']
     const rows = visible.map((l) => [
       l.inv_requisitions?.submitted_date || l.created_at.slice(0, 10),
       l.inv_requisitions?.requisition_number,
       l.line_number,
       l.submitted_by,
+      personOf(l).first,
+      personOf(l).last,
       l.vendor,
       l.quantity,
       l.part_number,
@@ -156,7 +243,12 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
       l.program,
       l.date_needed,
       l.inv_items?.item,
+      l.matched_variant,
       STATUS_LABEL[l.cart_status]?.text,
+      l.reference_price,
+      l.price_difference,
+      l.price_impact,
+      l.price_status ? PRICE_STATUS_LABEL[l.price_status] : '',
     ])
     const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
@@ -170,6 +262,12 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
   return (
     <div className="space-y-4">
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {migrationNeeded && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Run the <code>add_requisition_analytics_and_pricing.sql</code> migration in Supabase to split submitter names and
+          track price savings and increases.
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={checkInbox} loading={checking}>
@@ -184,6 +282,18 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
           <Download className="h-4 w-4" />
           Export CSV
         </Button>
+        <Link
+          href="/inventory/orders/requisitions/analytics"
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <BarChart3 className="h-4 w-4" />
+          Analytics
+        </Link>
+        {priceCount > 0 && (
+          <button type="button" onClick={() => setFilter('price')} className="text-sm font-medium text-amber-700 hover:underline">
+            {priceCount} price increase{priceCount !== 1 ? 's' : ''} to confirm
+          </button>
+        )}
         {pendingCount > 0 && (
           <Link href="/inventory/orders/cart" className="text-sm font-medium text-amber-700 hover:underline">
             {pendingCount} matched item{pendingCount !== 1 ? 's' : ''} waiting for the Order Cart →
@@ -195,8 +305,8 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
       </div>
 
       <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-gray-200 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-3 border-b border-gray-200 px-4 py-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <div className="relative w-full sm:w-72">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <input
@@ -220,6 +330,30 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
                 </option>
               ))}
             </select>
+            <select
+              value={submitter}
+              onChange={(e) => setSubmitter(e.target.value)}
+              aria-label="Submitted by"
+              className="rounded-lg border border-gray-300 py-1.5 pl-3 pr-8 text-sm focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">Everyone</option>
+              {submitters.map(([key, p]) => (
+                <option key={key} value={key}>
+                  {displayName(p, nameOrder)}
+                </option>
+              ))}
+            </select>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value as Sort)}
+              aria-label="Sort by"
+              className="rounded-lg border border-gray-300 py-1.5 pl-3 pr-8 text-sm focus:border-blue-500 focus:outline-none"
+            >
+              <option value="newest">Newest first</option>
+              <option value="first">Submitter — first name</option>
+              <option value="last">Submitter — last name</option>
+              <option value="amount">Amount — highest first</option>
+            </select>
           </div>
           <div className="flex flex-wrap gap-1">
             {(
@@ -228,6 +362,7 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
                 ['matched', `Matched inventory (${matchedCount})`],
                 ['unmatched', `Not in inventory (${lines.length - matchedCount})`],
                 ['pending', `Waiting for cart (${pendingCount})`],
+                ['price', `Price increases to confirm (${priceCount})`],
               ] as [Filter, string][]
             ).map(([key, label]) => (
               <button
@@ -274,6 +409,7 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
                   <th className="px-3 py-2 text-right">Amount</th>
                   <th className="px-3 py-2">Department</th>
                   <th className="px-3 py-2">Inventory</th>
+                  <th className="px-3 py-2">Price vs inventory</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -288,7 +424,7 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
                         {l.inv_requisitions?.requisition_number ?? '—'}
                         {l.line_number ? <span className="text-gray-400"> · {l.line_number}</span> : null}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2">{l.submitted_by || '—'}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{l.submitted_by ? displayName(personOf(l), nameOrder) : '—'}</td>
                       <td className="px-3 py-2">{l.vendor || '—'}</td>
                       <td className="px-3 py-2 text-right">{l.quantity ?? '—'}</td>
                       <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{l.part_number || '—'}</td>
@@ -307,9 +443,25 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
                         {l.matched_item_id ? (
                           <Link href={`/inventory/items/${l.matched_item_id}`} className="block text-blue-600 hover:underline">
                             {l.inv_items?.item ?? 'Inventory item'}
+                            {l.matched_variant && l.matched_variant !== 'Primary' && (
+                              <span className="ml-1 text-xs text-purple-700">({l.matched_variant})</span>
+                            )}
                           </Link>
                         ) : null}
                         <span className={cn('mt-0.5 inline-block rounded px-1.5 text-xs font-medium', status.cls)}>{status.text}</span>
+                        {!l.matched_item_id && (
+                          <button
+                            type="button"
+                            onClick={() => setAdding(l)}
+                            className="mt-1 flex items-center gap-1 whitespace-nowrap text-xs font-medium text-blue-600 hover:underline"
+                          >
+                            <PackagePlus className="h-3.5 w-3.5" />
+                            Add to inventory
+                          </button>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        <PriceCell line={l} onReview={() => setReviewing(l)} />
                       </td>
                     </tr>
                   )
@@ -321,7 +473,7 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
                     {visible.length} line{visible.length !== 1 ? 's' : ''}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-gray-900">{formatMoney(total)}</td>
-                  <td colSpan={2} />
+                  <td colSpan={3} />
                 </tr>
               </tfoot>
             </table>
@@ -353,6 +505,65 @@ export default function RequisitionsClient({ lines, error }: { lines: Requisitio
           </div>
         </div>
       </Modal>
+
+      {adding && (
+        <AddToInventoryModal
+          line={{
+            id: adding.id,
+            part_number: adding.part_number,
+            description: adding.description,
+            vendor: adding.vendor,
+            quantity: adding.quantity,
+            unit_price: adding.unit_price,
+            requisition_number: adding.inv_requisitions?.requisition_number ?? null,
+          }}
+          items={items}
+          categories={categories}
+          defaults={defaults}
+          onClose={() => setAdding(null)}
+          onDone={actionDone}
+        />
+      )}
+      {reviewing && (
+        <PriceReviewModal
+          line={{
+            id: reviewing.id,
+            itemName: reviewing.inv_items?.item ?? null,
+            matched_variant: reviewing.matched_variant,
+            part_number: reviewing.part_number,
+            vendor: reviewing.vendor,
+            quantity: reviewing.quantity,
+            unit_price: reviewing.unit_price,
+            reference_price: reviewing.reference_price ?? null,
+            price_difference: reviewing.price_difference ?? null,
+            price_impact: reviewing.price_impact ?? null,
+            price_status: reviewing.price_status ?? 'none',
+            requisition_number: reviewing.inv_requisitions?.requisition_number ?? null,
+          }}
+          onClose={() => setReviewing(null)}
+          onDone={actionDone}
+        />
+      )}
     </div>
+  )
+}
+
+/** Saving / increase badge; increases waiting for confirmation are a button. */
+function PriceCell({ line, onReview }: { line: RequisitionLineRow; onReview: () => void }) {
+  const status = line.price_status ?? 'none'
+  const impact = Number(line.price_impact) || 0
+  if (status === 'none' || !line.matched_item_id || !Number(line.price_difference)) {
+    return <span className="text-gray-400">—</span>
+  }
+  const label = status === 'pending' ? `${signedMoney(impact)} — confirm` : `${PRICE_STATUS_LABEL[status]} ${signedMoney(impact)}`
+  return (
+    <button
+      type="button"
+      onClick={onReview}
+      title={`Requisition ${formatMoney(line.unit_price)} vs inventory ${formatMoney(line.reference_price)} per unit`}
+      className={cn('rounded px-1.5 py-0.5 text-xs font-medium hover:underline', PRICE_CLS[status])}
+    >
+      {label}
+    </button>
   )
 }
