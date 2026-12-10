@@ -1,10 +1,15 @@
 import { createClient } from '@/lib/supabase/server'
 import Header from '@/components/layout/Header'
 import { loadAnalyticsFilterOptions, type AnalyticsFilterOptions } from '@/lib/inventory/analytics'
-import AnalyticsClient from './AnalyticsClient'
+import { loadRequisitionFilterOptions, type RequisitionFilterOptions } from '@/lib/inventory/requisitions/analytics'
+import AnalyticsTabs, { type AnalyticsView } from './AnalyticsTabs'
 
 export const dynamic = 'force-dynamic'
 
+/**
+ * Inventory and requisition analytics on one page, as two tabs. The tab is in
+ * the `view` query parameter (`?view=requisitions`) so either can be linked to.
+ */
 export default async function InventoryAnalyticsPage({
   searchParams,
 }: {
@@ -12,26 +17,46 @@ export default async function InventoryAnalyticsPage({
 }) {
   const supabase = await createClient()
   const sp = await searchParams
-  const initialQuery: Record<string, string> = {}
+  const query: Record<string, string[]> = {}
   for (const [k, v] of Object.entries(sp)) {
-    const value = Array.isArray(v) ? v[0] : v
-    if (value) initialQuery[k] = value
+    const values = (Array.isArray(v) ? v : [v]).filter((x): x is string => !!x)
+    if (values.length) query[k] = values
   }
+  const view: AnalyticsView = query.view?.[0] === 'requisitions' ? 'requisitions' : 'inventory'
+  delete query.view
 
-  let filterOptions: AnalyticsFilterOptions = { items: [], users: [], categories: [], vendors: [] }
-  let error: string | null = null
-  try {
-    filterOptions = await loadAnalyticsFilterOptions(supabase)
-  } catch (e) {
-    console.error('[inventory/analytics] filter options failed:', e)
-    error = 'Failed to load filter options'
-  }
+  const [inventory, requisitions] = await Promise.all([
+    loadAnalyticsFilterOptions(supabase).then(
+      (options) => ({ options, error: null }),
+      (e) => {
+        console.error('[inventory/analytics] filter options failed:', e)
+        return { options: { items: [], users: [], categories: [], vendors: [] } as AnalyticsFilterOptions, error: 'Failed to load filter options' }
+      },
+    ),
+    loadRequisitionFilterOptions(supabase).then(
+      (options) => ({ options, error: null }),
+      (e) => {
+        console.error('[requisitions/analytics] filter options failed:', e)
+        return {
+          options: { users: [], vendors: [], departments: [] } as RequisitionFilterOptions,
+          error: 'Failed to load requisitions. Has the add_requisitions_and_weekly_digest migration been run?',
+        }
+      },
+    ),
+  ])
 
   return (
     <div>
-      <Header title="Inventory Analytics" subtitle="Spending, consumption, stock health and ordering" />
+      <Header title="Analytics" subtitle="Inventory spending, consumption and stock health, and who is requisitioning what" />
       <div className="p-4 sm:p-6">
-        <AnalyticsClient filterOptions={filterOptions} initialQuery={initialQuery} loadError={error} />
+        <AnalyticsTabs
+          initialView={view}
+          initialQuery={query}
+          inventoryOptions={inventory.options}
+          inventoryError={inventory.error}
+          requisitionOptions={requisitions.options}
+          requisitionError={requisitions.error}
+        />
       </div>
     </div>
   )

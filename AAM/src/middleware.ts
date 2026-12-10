@@ -8,7 +8,9 @@ import { ADMIN_ONLY_PAGES, CONFIGURABLE_PAGES, getHiddenPages, isPathHidden } fr
 // listed so the login redirect never gets in their way).
 const publicRoutes = [
   '/login',
+  '/set-password',
   '/auth/callback',
+  '/auth/confirm',
   '/api/inventory/inbound/resend',
   '/api/schedules/',
 ]

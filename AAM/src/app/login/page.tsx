@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Input } from '@/components/ui/Input'
 import { Button } from '@/components/ui/Button'
@@ -89,6 +90,13 @@ function LoginForm() {
             </Button>
           </form>
         </div>
+
+        <p className="text-center text-sm text-gray-500">
+          New here or forgot your password?{' '}
+          <Link href="/set-password" className="font-medium text-blue-600 hover:underline">
+            Set your password
+          </Link>
+        </p>
       </div>
     </div>
   )

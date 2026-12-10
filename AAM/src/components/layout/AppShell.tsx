@@ -14,9 +14,10 @@ interface AppShellProps {
 export default function AppShell({ children, userRole, hiddenPages }: AppShellProps) {
   const pathname = usePathname()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const isLoginPage = pathname === '/login'
+  // Signed-out pages render without the sidebar and header
+  const isAuthPage = pathname === '/login' || pathname === '/set-password'
 
-  if (isLoginPage) {
+  if (isAuthPage) {
     return <>{children}</>
   }
 

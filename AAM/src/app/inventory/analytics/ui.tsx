@@ -2,7 +2,7 @@
 
 /**
  * Layout pieces, formatting and date presets shared by the analytics pages
- * (Inventory Analytics and Requisition Analytics).
+ * (the Inventory and Requisitions tabs of the Analytics page).
  */
 
 import { useState } from 'react'

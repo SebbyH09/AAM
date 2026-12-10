@@ -14,8 +14,8 @@ import type {
   UserSummary,
 } from '@/lib/inventory/requisitions/analytics'
 import { comparePeople, displayName, PRICE_STATUS_LABEL, type NameOrder } from '@/lib/inventory/requisitions/shared'
-import { DonutChart, HBarChart, LineChart, SERIES } from '@/app/inventory/analytics/charts'
-import { MultiSelect, type MultiOption } from '@/app/inventory/analytics/MultiSelect'
+import { DonutChart, HBarChart, LineChart, SERIES } from './charts'
+import { MultiSelect, type MultiOption } from './MultiSelect'
 import {
   DataTable,
   DEFAULT_PRESET,
@@ -32,7 +32,7 @@ import {
   PRESETS,
   SectionTitle,
   Tile,
-} from '@/app/inventory/analytics/ui'
+} from './ui'
 
 const REQUISITIONS_URL = '/inventory/orders/requisitions'
 
@@ -123,6 +123,7 @@ export default function RequisitionAnalyticsClient({
 
   useEffect(() => {
     const urlParams = filterParams(filters, true)
+    urlParams.set('view', 'requisitions')
     if (nameOrder === 'last') urlParams.set('names', 'last')
     const qs = urlParams.toString()
     window.history.replaceState(window.history.state, '', window.location.pathname + (qs ? `?${qs}` : ''))
