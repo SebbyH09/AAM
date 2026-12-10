@@ -1,18 +1,30 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "crons": [
-    {
-      "path": "/api/notifications/send",
-      "schedule": "0 8 * * *"
+  "functions": {
+    "src/app/api/schedules/notification-alerts/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
     },
-    {
-      "path": "/api/inventory/purchase-orders/poll",
-      "schedule": "0 12 * * *"
+    "src/app/api/schedules/weekly-digest/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
     },
-    {
-      "path": "/api/inventory/purchase-orders/cleanup",
-      "schedule": "0 6 * * *"
+    "src/app/api/schedules/inbound-sync/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
     }
-  ]
+  },
+  "schedules": {
+    "notification-alerts": {
+      "schedule": "0 8 * * *",
+      "function": "api/schedules/notification-alerts"
+    },
+    "weekly-digest": {
+      "schedule": "0 8 * * 1",
+      "timezone": "America/New_York",
+      "function": "api/schedules/weekly-digest"
+    },
+    "inbound-sync": {
+      "schedule": "0 12 * * *",
+      "function": "api/schedules/inbound-sync"
+    }
+  }
 }

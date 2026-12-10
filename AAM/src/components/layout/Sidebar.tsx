@@ -97,6 +97,7 @@ const inventoryNavigation: NavItem[] = [
       { name: 'Open Orders', href: '/inventory/orders/open' },
       { name: 'Receive Order', href: '/inventory/orders/receive' },
       { name: 'Incoming POs', href: '/inventory/orders/incoming' },
+      { name: 'Requisitions', href: '/inventory/orders/requisitions' },
     ],
   },
   { name: 'Cycle Counts', href: '/inventory/cycle-counts', icon: ClipboardCheck },

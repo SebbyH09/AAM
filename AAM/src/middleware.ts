@@ -2,13 +2,15 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { ADMIN_ONLY_PAGES, CONFIGURABLE_PAGES, getHiddenPages, isPathHidden } from '@/lib/permissions'
 
-// The PO inbox poll / cleanup routes are called by Vercel cron without a user
-// session; they check CRON_SECRET (or a signed-in user) themselves.
+// Called without a user session: the Resend inbound webhook (checks the
+// webhook signature) and the Vercel Schedules functions under /api/schedules
+// (private `schedule/v1beta` functions that only the scheduler can invoke;
+// listed so the login redirect never gets in their way).
 const publicRoutes = [
   '/login',
   '/auth/callback',
-  '/api/inventory/purchase-orders/poll',
-  '/api/inventory/purchase-orders/cleanup',
+  '/api/inventory/inbound/resend',
+  '/api/schedules/',
 ]
 const restrictablePages = [...CONFIGURABLE_PAGES.map((p) => p.href), ...ADMIN_ONLY_PAGES]
 

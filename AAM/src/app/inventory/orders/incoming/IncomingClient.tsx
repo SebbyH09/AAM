@@ -177,9 +177,9 @@ export default function IncomingClient({
     setPolling(true)
     setToolMsg(null)
     try {
-      const res = await fetch('/api/inventory/purchase-orders/poll', { method: 'POST' })
+      const res = await fetch('/api/inventory/inbound/sync', { method: 'POST' })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || 'Poll failed')
+      if (!res.ok) throw new Error(data.error || 'Inbox check failed')
       const extra = data.errors?.length ? ` (${data.errors.length} problem${data.errors.length !== 1 ? 's' : ''}: ${data.errors.join('; ')})` : ''
       setToolMsg({ type: data.errors?.length ? 'error' : 'success', text: data.message + extra })
       router.refresh()
