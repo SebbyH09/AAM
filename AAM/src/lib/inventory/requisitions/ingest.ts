@@ -1,13 +1,17 @@
 /**
  * Saves a parsed requisition email: every line is tracked; lines whose part #
  * matches an inventory item's catalog # (or one of its alternates') are queued
- * for the Order Cart (cart_status 'pending'). Server-only.
+ * for the Order Cart (cart_status 'pending'). Matched lines also record how the
+ * requisition price compares with the inventory price (saving / increase).
+ * Server-only.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { InvItem } from '@/types/inventory'
 import { fetchAllRows } from '@/lib/inventory/orders'
+import { unitCost } from '@/lib/inventory/shared'
 import { htmlToText, normalizePartNumber, parseRequisitionEmail, type ParsedRequisitionEmail } from './parser'
+import { comparePrice, splitPersonName } from './shared'
 
 export interface RequisitionEmailInput {
   subject?: string | null
@@ -26,6 +30,8 @@ export interface IngestedRequisition {
   submitted_by: string | null
   lines: number
   matched: number
+  /** Matched lines dearer than the inventory price, waiting for confirmation. */
+  priceIncreases: number
 }
 
 export interface IngestResult {
@@ -34,25 +40,54 @@ export interface IngestResult {
   duplicates: string[]
 }
 
-type ItemMatch = { itemId: string; variant: string }
+type ItemMatch = { itemId: string; variant: string; price: number }
 
 /** normalized catalog # → item. Primary catalogs win over alternates. */
 async function loadCatalogIndex(supabase: SupabaseClient): Promise<Map<string, ItemMatch>> {
-  const rows = await fetchAllRows<Pick<InvItem, 'id' | 'catalog' | 'alternate_items'>>((from, to) =>
-    supabase.from('inv_items').select('id, catalog, alternate_items').eq('is_active', true).range(from, to),
+  const rows = await fetchAllRows<Pick<InvItem, 'id' | 'catalog' | 'alternate_items' | 'cost' | 'active_quote' | 'active_prepaid'>>(
+    (from, to) =>
+      supabase
+        .from('inv_items')
+        .select('id, catalog, alternate_items, cost, active_quote, active_prepaid')
+        .eq('is_active', true)
+        .range(from, to),
   )
   const index = new Map<string, ItemMatch>()
   for (const it of rows) {
     const key = normalizePartNumber(it.catalog)
-    if (key && !index.has(key)) index.set(key, { itemId: it.id, variant: 'Primary' })
+    if (key && !index.has(key)) index.set(key, { itemId: it.id, variant: 'Primary', price: unitCost(it) })
   }
   for (const it of rows) {
     ;(it.alternate_items || []).forEach((alt, i) => {
       const key = normalizePartNumber(alt?.catalog_number)
-      if (key && !index.has(key)) index.set(key, { itemId: it.id, variant: `Alternate ${i + 1}` })
+      // An alternate is compared with the item's (primary) price: buying it
+      // instead of the primary is what makes the saving or the increase.
+      if (key && !index.has(key)) index.set(key, { itemId: it.id, variant: `Alternate ${i + 1}`, price: unitCost(it) })
     })
   }
   return index
+}
+
+/** Columns added by add_requisition_analytics_and_pricing.sql. */
+const NEW_COLUMNS = [
+  'submitted_first_name',
+  'submitted_last_name',
+  'reference_price',
+  'price_difference',
+  'price_impact',
+  'price_status',
+] as const
+
+/** True when PostgREST says a column doesn't exist (migration not run yet). */
+function isMissingColumn(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false
+  return error.code === 'PGRST204' || error.code === '42703' || /column .* (does not exist|not find)/i.test(error.message || '')
+}
+
+function withoutNewColumns<T extends Record<string, unknown>>(row: T): T {
+  const copy: Record<string, unknown> = { ...row }
+  for (const c of NEW_COLUMNS) delete copy[c]
+  return copy as T
 }
 
 export function emailBodyText(input: Pick<RequisitionEmailInput, 'html' | 'text'>): string {
@@ -80,6 +115,7 @@ export async function ingestRequisitionEmail(
   const index = await loadCatalogIndex(supabase)
   const result: IngestResult = { requisitions: [], duplicates: [] }
   const receivedAt = input.receivedAt ? new Date(input.receivedAt).toISOString() : new Date().toISOString()
+  const submitter = splitPersonName(parsed.submitted_by)
 
   for (const req of parsed.requisitions) {
     const { data: existing } = await supabase
@@ -92,41 +128,48 @@ export async function ingestRequisitionEmail(
       continue
     }
 
-    const { data: created, error } = await supabase
-      .from('inv_requisitions')
-      .insert({
-        requisition_number: req.requisition_number,
-        cart_number: parsed.cart_number,
-        company: parsed.company,
-        submitted_by: parsed.submitted_by,
-        submitted_date: parsed.submitted_date,
-        submitted_time: parsed.submitted_time,
-        vendor: req.vendor,
-        total: req.total,
-        currency: req.currency,
-        approval_note: parsed.approval_note,
-        source: input.source,
-        resend_email_id: input.resendEmailId ?? null,
-        email_subject: input.subject ?? null,
-        email_from: input.from ?? null,
-        email_received_at: receivedAt,
-        raw_text: rawText.slice(0, 100_000),
-      })
-      .select('id')
-      .single()
-    if (error) {
+    const reqRow = {
+      requisition_number: req.requisition_number,
+      cart_number: parsed.cart_number,
+      company: parsed.company,
+      submitted_by: parsed.submitted_by,
+      submitted_first_name: submitter.first,
+      submitted_last_name: submitter.last,
+      submitted_date: parsed.submitted_date,
+      submitted_time: parsed.submitted_time,
+      vendor: req.vendor,
+      total: req.total,
+      currency: req.currency,
+      approval_note: parsed.approval_note,
+      source: input.source,
+      resend_email_id: input.resendEmailId ?? null,
+      email_subject: input.subject ?? null,
+      email_from: input.from ?? null,
+      email_received_at: receivedAt,
+      raw_text: rawText.slice(0, 100_000),
+    }
+    let { data: created, error } = await supabase.from('inv_requisitions').insert(reqRow).select('id').single()
+    if (isMissingColumn(error)) {
+      // Keep receiving emails even before the analytics migration has been run
+      console.warn('[requisitions] Run add_requisition_analytics_and_pricing.sql — saving without names / prices')
+      ;({ data: created, error } = await supabase.from('inv_requisitions').insert(withoutNewColumns(reqRow)).select('id').single())
+    }
+    if (error || !created) {
       // Lost a race with another delivery of the same email
-      if (error.code === '23505') {
+      if (error?.code === '23505') {
         result.duplicates.push(req.requisition_number)
         continue
       }
-      throw new Error(`Could not save requisition ${req.requisition_number}: ${error.message}`)
+      throw new Error(`Could not save requisition ${req.requisition_number}: ${error?.message ?? 'no row returned'}`)
     }
 
     let matched = 0
+    let priceIncreases = 0
     const lineRows = req.lines.map((l, i) => {
       const match = index.get(normalizePartNumber(l.part_number))
       if (match) matched++
+      const price = match ? comparePrice(l.unit_price, match.price, l.quantity) : comparePrice(null, null, null)
+      if (price.price_status === 'pending') priceIncreases++
       return {
         requisition_id: created.id,
         line_number: l.line_number,
@@ -141,20 +184,26 @@ export async function ingestRequisitionEmail(
         program: l.program,
         vendor: req.vendor,
         submitted_by: parsed.submitted_by,
+        submitted_first_name: submitter.first,
+        submitted_last_name: submitter.last,
         matched_item_id: match?.itemId ?? null,
         matched_variant: match?.variant ?? null,
         cart_status: match ? 'pending' : 'tracked',
+        ...price,
         sort_order: i,
       }
     })
-    const { error: lineError } = await supabase.from('inv_requisition_lines').insert(lineRows)
+    let { error: lineError } = await supabase.from('inv_requisition_lines').insert(lineRows)
+    if (isMissingColumn(lineError)) {
+      ;({ error: lineError } = await supabase.from('inv_requisition_lines').insert(lineRows.map(withoutNewColumns)))
+    }
     if (lineError) {
       await supabase.from('inv_requisitions').delete().eq('id', created.id)
       throw new Error(`Could not save lines of requisition ${req.requisition_number}: ${lineError.message}`)
     }
 
     console.log(
-      `[requisitions] Saved ${req.requisition_number} (${req.vendor ?? 'no vendor'}): ${lineRows.length} line(s), ${matched} matched to inventory`,
+      `[requisitions] Saved ${req.requisition_number} (${req.vendor ?? 'no vendor'}): ${lineRows.length} line(s), ${matched} matched to inventory, ${priceIncreases} price increase(s) to confirm`,
     )
     result.requisitions.push({
       id: created.id,
@@ -163,6 +212,7 @@ export async function ingestRequisitionEmail(
       submitted_by: parsed.submitted_by,
       lines: lineRows.length,
       matched,
+      priceIncreases,
     })
   }
 

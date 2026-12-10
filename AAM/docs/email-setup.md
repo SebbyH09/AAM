@@ -4,7 +4,14 @@ All email goes through Resend. There is no Gmail / IMAP connection.
 
 ## 1. Database
 
-Run `supabase/migrations/add_requisitions_and_weekly_digest.sql` in the Supabase SQL editor.
+Run these in the Supabase SQL editor, in order:
+
+1. `supabase/migrations/add_requisitions_and_weekly_digest.sql`
+2. `supabase/migrations/add_requisition_analytics_and_pricing.sql` — splits "Submitted by" into
+   first / last name and records how each matched line's price compares with the inventory
+   price (savings, and increases that wait for confirmation). Requisition Analytics
+   (Inventory → Orders → Requisitions → Analytics) uses these columns. Emails keep being
+   received if it hasn't been run yet, just without names split or prices compared.
 
 ## 2. Environment variables (Vercel)
 

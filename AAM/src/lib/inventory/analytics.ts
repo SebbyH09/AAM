@@ -121,17 +121,17 @@ export interface AnalyticsData {
 
 // ── Date helpers (UTC days, as the old server did) ──
 
-function parseDay(value: string | null | undefined): Date | null {
+export function parseDay(value: string | null | undefined): Date | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
   const d = new Date(`${value}T00:00:00Z`)
   return Number.isNaN(d.getTime()) ? null : d
 }
 
-function isoDay(d: Date): string {
+export function isoDay(d: Date): string {
   return d.toISOString().slice(0, 10)
 }
 
-function bucketGranularity(days: number): Granularity {
+export function bucketGranularity(days: number): Granularity {
   if (days <= 31) return 'day'
   if (days <= 186) return 'week'
   return 'month'
@@ -148,7 +148,7 @@ export function bucketKey(date: string | Date, g: Granularity): string {
 }
 
 /** Every bucket from start (inclusive) to end (exclusive), so empty periods chart as zero. */
-function bucketKeys(start: Date, end: Date, g: Granularity): string[] {
+export function bucketKeys(start: Date, end: Date, g: Granularity): string[] {
   const keys: string[] = []
   const seen = new Set<string>()
   for (let t = start.getTime(); t < end.getTime(); t += DAY_MS) {

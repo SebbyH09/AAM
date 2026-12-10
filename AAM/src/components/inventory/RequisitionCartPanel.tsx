@@ -6,6 +6,8 @@ import { ClipboardList, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { formatDate } from '@/lib/utils'
+import { formatMoney } from '@/lib/inventory/ordersShared'
+import { PriceReviewModal } from '@/components/inventory/requisitions/PriceReviewModal'
 import {
   fetchPendingRequisitionLines,
   pullRequisitionLinesIntoCart,
@@ -16,11 +18,18 @@ import {
 /**
  * Shown on the Order Cart page: requisition lines (from order emails) whose
  * part # matched an inventory item, waiting to be pulled into the cart.
+ * A line priced above the inventory price must have the increase confirmed
+ * (one-time or new primary) before it can be added.
  */
+
+function needsPriceConfirmation(line: PendingRequisitionLine): boolean {
+  return line.price_status === 'pending'
+}
 export default function RequisitionCartPanel() {
   const [lines, setLines] = useState<PendingRequisitionLine[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [reviewing, setReviewing] = useState<PendingRequisitionLine | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -68,6 +77,8 @@ export default function RequisitionCartPanel() {
   }
 
   if (!lines || (lines.length === 0 && !message)) return null
+  const ready = lines.filter((l) => !needsPriceConfirmation(l))
+  const blocked = lines.length - ready.length
 
   return (
     <Card className="mb-4 border-amber-200">
@@ -82,15 +93,20 @@ export default function RequisitionCartPanel() {
             </h2>
             <p className="text-xs text-gray-600">
               From order emails.{' '}
+              {blocked > 0 && (
+                <span className="font-medium text-amber-800">
+                  {blocked} price increase{blocked !== 1 ? 's' : ''} to confirm before adding.{' '}
+                </span>
+              )}
               <Link href="/inventory/orders/requisitions" className="font-medium text-blue-600 hover:underline">
                 See all requisitions
               </Link>
             </p>
           </div>
         </div>
-        {lines.length > 0 && (
-          <Button size="sm" onClick={() => pull(lines)} loading={busy}>
-            Add all to cart
+        {ready.length > 0 && (
+          <Button size="sm" onClick={() => pull(ready)} loading={busy}>
+            {blocked ? `Add ${ready.length} to cart` : 'Add all to cart'}
           </Button>
         )}
       </div>
@@ -116,12 +132,26 @@ export default function RequisitionCartPanel() {
                 {line.vendor ? ` · ${line.vendor}` : ''}
                 {line.department ? ` · ${line.department}` : ''}
               </div>
+              {Number(line.price_difference) !== 0 && line.price_status && line.price_status !== 'none' && line.price_status !== 'ignored' && (
+                <div className={`text-xs font-medium ${Number(line.price_difference) > 0 ? 'text-red-600' : 'text-green-700'}`}>
+                  {formatMoney(line.unit_price)} vs inventory {formatMoney(line.reference_price)} ·{' '}
+                  {Number(line.price_impact) > 0 ? `+${formatMoney(line.price_impact)}` : `saving ${formatMoney(-Number(line.price_impact))}`}
+                  {line.price_status === 'one_time' && ' (one-time, confirmed)'}
+                  {line.price_status === 'new_primary' && ' (new primary price)'}
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-3">
               <span className="text-sm text-gray-700">Qty {Number(line.quantity) || 1}</span>
-              <Button size="sm" variant="outline" onClick={() => pull([line])} disabled={busy}>
-                Add
-              </Button>
+              {needsPriceConfirmation(line) ? (
+                <Button size="sm" variant="outline" onClick={() => setReviewing(line)} disabled={busy} className="border-amber-300 text-amber-800">
+                  Confirm price
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => pull([line])} disabled={busy}>
+                  Add
+                </Button>
+              )}
               <button
                 type="button"
                 title="Don't add this item"
@@ -136,6 +166,30 @@ export default function RequisitionCartPanel() {
           </div>
         ))}
       </div>
+      {reviewing && (
+        <PriceReviewModal
+          line={{
+            id: reviewing.id,
+            itemName: reviewing.inv_items.item,
+            matched_variant: reviewing.matched_variant,
+            part_number: reviewing.part_number,
+            vendor: reviewing.vendor,
+            quantity: reviewing.quantity,
+            unit_price: reviewing.unit_price,
+            reference_price: reviewing.reference_price,
+            price_difference: reviewing.price_difference,
+            price_impact: reviewing.price_impact,
+            price_status: reviewing.price_status,
+            requisition_number: reviewing.inv_requisitions?.requisition_number ?? null,
+          }}
+          onClose={() => setReviewing(null)}
+          onDone={async (text) => {
+            setReviewing(null)
+            setMessage({ type: 'success', text })
+            await load()
+          }}
+        />
+      )}
     </Card>
   )
 }

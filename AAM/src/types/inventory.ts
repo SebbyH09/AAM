@@ -279,12 +279,21 @@ export interface InvPurchaseOrder {
 
 export type InvRequisitionCartStatus = 'tracked' | 'pending' | 'in_cart' | 'dismissed'
 
+/**
+ * How a matched line's price compares with the inventory price:
+ * saving (cheaper, counted automatically), pending (dearer, waiting for
+ * confirmation), one_time / new_primary (confirmed increase), ignored, none.
+ */
+export type InvRequisitionPriceStatus = 'none' | 'saving' | 'pending' | 'one_time' | 'new_primary' | 'ignored'
+
 export interface InvRequisition {
   id: string
   requisition_number: string
   cart_number: string | null
   company: string | null
   submitted_by: string | null
+  submitted_first_name: string | null
+  submitted_last_name: string | null
   submitted_date: string | null
   submitted_time: string | null
   vendor: string | null
@@ -315,9 +324,20 @@ export interface InvRequisitionLine {
   program: string | null
   vendor: string | null
   submitted_by: string | null
+  submitted_first_name: string | null
+  submitted_last_name: string | null
   matched_item_id: string | null
   matched_variant: string | null
   cart_status: InvRequisitionCartStatus
+  /** Inventory unit price when the line was matched. */
+  reference_price: number | null
+  /** Per unit: requisition price − reference price (negative = saving). */
+  price_difference: number | null
+  /** price_difference × quantity. */
+  price_impact: number | null
+  price_status: InvRequisitionPriceStatus
+  price_reviewed_by: string | null
+  price_reviewed_at: string | null
   cart_updated_at: string | null
   cart_updated_by: string | null
   sort_order: number
