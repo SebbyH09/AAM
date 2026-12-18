@@ -5,10 +5,9 @@ import { Badge } from '@/components/ui/Badge'
 import { formatDate, formatCurrency, statusColor, dueStatusBadge } from '@/lib/utils'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Search, FileText, ChevronRight, Paperclip, Wrench, RefreshCw, Sparkles, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react'
+import { Search, FileText, ChevronRight, Paperclip, Wrench, RefreshCw, Sparkles, ArrowUp, ArrowDown, ArrowUpDown, Ban } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { addMonths, parseISO, differenceInDays, format } from 'date-fns'
-import ContractDetailModal from './ContractDetailModal'
 import ContractAlertsModal from './ContractAlertsModal'
 
 interface LinkedAsset {
@@ -42,6 +41,7 @@ interface Contract {
   renewed_from_contract_id?: string | null
   renewed_at?: string | null
   activated_at?: string | null
+  non_renewal_at?: string | null
 }
 
 // Contracts renewed within this window are pinned to the top of the list.
@@ -80,12 +80,16 @@ function getLinkedAssetNames(contract: Contract): string {
   return contract.assets?.name ?? 'No assets linked'
 }
 
-function getLinkedAssetIds(contract: Contract): string[] {
+function getLinkedInstruments(contract: Contract): { serial_number: string | null; model: string | null; asset_tag: string | null }[] {
   const linked = contract.service_contract_assets?.filter((la) => la.assets) ?? []
-  if (linked.length > 0) {
-    return linked.map((la) => la.asset_id)
-  }
-  return contract.asset_id ? [contract.asset_id] : []
+  if (linked.length > 0) return linked.map((la) => la.assets!)
+  return contract.assets ? [contract.assets] : []
+}
+
+function getLinkedSerialNumbers(contract: Contract): string[] {
+  return getLinkedInstruments(contract)
+    .map((a) => a.serial_number)
+    .filter((sn): sn is string => !!sn)
 }
 
 // When a contract covers multiple assets, each asset tracks its own last PM date.
@@ -168,14 +172,13 @@ function compareContracts(a: Contract, b: Contract, field: SortField): number {
   }
 }
 
-const STATUS_FILTERS = ['all', 'active', 'expired', 'pending']
+const STATUS_FILTERS = ['all', 'active', 'expired', 'pending', "won't renew"]
 
 export default function ContractsClient({ contracts }: ContractsClientProps) {
   const router = useRouter()
   const supabase = createClient()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [selectedContract, setSelectedContract] = useState<Contract | null>(null)
   // Default to expiry ascending, which matches the order the rows arrive in.
   const [sortField, setSortField] = useState<SortField>('expiry')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
@@ -187,7 +190,8 @@ export default function ContractsClient({ contracts }: ContractsClientProps) {
       newlyActive: contracts.filter(isRecentlyActivated).sort(byStart),
       pending: contracts.filter((c) => c.status === 'pending').sort(byStart),
       expiring: contracts
-        .filter((c) => c.status === 'active' && differenceInDays(parseISO(c.end_date), new Date()) <= EXPIRING_SOON_DAYS)
+        // Contracts marked "won't renew" need no renewal reminder.
+        .filter((c) => c.status === 'active' && !c.non_renewal_at && differenceInDays(parseISO(c.end_date), new Date()) <= EXPIRING_SOON_DAYS)
         .sort(byEnd),
     }
   }, [contracts])
@@ -204,16 +208,23 @@ export default function ContractsClient({ contracts }: ContractsClientProps) {
       c.vendor_name.toLowerCase().includes(q) ||
       (c.contract_number?.toLowerCase().includes(q)) ||
       assetNames.includes(q) ||
-      (c.assets?.serial_number?.toLowerCase().includes(q)) ||
-      (c.assets?.model?.toLowerCase().includes(q))
-    const matchStatus = statusFilter === 'all' || c.status === statusFilter
+      // Vendors quote serial numbers rather than our asset tags, so match those too.
+      getLinkedSerialNumbers(c).some((sn) => sn.toLowerCase().includes(q)) ||
+      getLinkedInstruments(c).some((a) => a.model?.toLowerCase().includes(q) || a.asset_tag?.toLowerCase().includes(q))
+    const matchStatus =
+      statusFilter === 'all' ||
+      (statusFilter === "won't renew" ? !!c.non_renewal_at : c.status === statusFilter)
     return matchSearch && matchStatus
   })
 
-  // Pin contracts renewed or auto-activated within the last 7 days to the top (most
+  // Contracts marked "won't renew" always sink to the bottom. Above them, pin
+  // contracts renewed or auto-activated within the last 7 days to the top (most
   // recent first); everything else is ordered by the selected sort column.
   const sorted = useMemo(() => {
     return [...filtered].sort((a, b) => {
+      const aNonRenewal = !!a.non_renewal_at
+      const bNonRenewal = !!b.non_renewal_at
+      if (aNonRenewal !== bNonRenewal) return aNonRenewal ? 1 : -1
       const aPinned = pinnedAt(a)
       const bPinned = pinnedAt(b)
       if (aPinned !== null && bPinned !== null) return bPinned - aPinned
@@ -247,7 +258,7 @@ export default function ContractsClient({ contracts }: ContractsClientProps) {
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
             type="text"
-            placeholder="Search contracts..."
+            placeholder="Search vendor, instrument, S/N..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full rounded-lg border border-gray-300 py-2 pl-10 pr-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -327,8 +338,16 @@ export default function ContractsClient({ contracts }: ContractsClientProps) {
                 const badge = dueStatusBadge(contract.end_date)
                 const pm = getPmStatus(contract)
                 const assetNames = getLinkedAssetNames(contract)
+                const serials = getLinkedSerialNumbers(contract)
                 return (
-                  <tr key={contract.id} className="hover:bg-blue-100 transition-colors cursor-pointer" onClick={() => setSelectedContract(contract)}>
+                  <tr
+                    key={contract.id}
+                    className={`transition-colors cursor-pointer ${
+                      contract.non_renewal_at ? 'bg-gray-50 opacity-60 grayscale hover:opacity-90' : 'hover:bg-blue-100'
+                    }`}
+                    onClick={() => router.push(`/contracts/${contract.id}`)}
+                    title={contract.non_renewal_at ? 'Not being renewed' : undefined}
+                  >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2">
                         <div>
@@ -337,6 +356,11 @@ export default function ContractsClient({ contracts }: ContractsClientProps) {
                             {contract.contract_number && <span className="text-gray-400 font-normal"> • #{contract.contract_number}</span>}
                           </p>
                           <p className="text-xs text-gray-500">{contract.vendor_name}</p>
+                          {serials.length > 0 && (
+                            <p className="font-mono text-[11px] text-gray-400" title={serials.join(', ')}>
+                              S/N {serials.length > 2 ? `${serials.slice(0, 2).join(', ')} +${serials.length - 2}` : serials.join(', ')}
+                            </p>
+                          )}
                         </div>
                         {contract.file_name && (
                           <button
@@ -387,6 +411,12 @@ export default function ContractsClient({ contracts }: ContractsClientProps) {
                     <td className="px-6 py-4">
                       <div className="flex flex-col gap-1">
                         <Badge className={statusColor(contract.status)}>{contract.status}</Badge>
+                        {contract.non_renewal_at && (
+                          <Badge className="bg-gray-200 text-gray-700 text-[10px] flex items-center gap-0.5 w-fit whitespace-nowrap">
+                            <Ban className="h-2.5 w-2.5" />
+                            Won&apos;t renew
+                          </Badge>
+                        )}
                         {isRecentlyRenewed(contract) && (
                           <Badge className="bg-purple-100 text-purple-700 text-[10px] flex items-center gap-0.5 w-fit">
                             <RefreshCw className="h-2.5 w-2.5" />
@@ -422,15 +452,8 @@ export default function ContractsClient({ contracts }: ContractsClientProps) {
           pending={alerts.pending}
           expiring={alerts.expiring}
           getAssetNames={getLinkedAssetNames}
-          onSelect={(c) => { setShowAlerts(false); setSelectedContract(c) }}
+          onSelect={(c) => { setShowAlerts(false); router.push(`/contracts/${c.id}`) }}
           onClose={() => setShowAlerts(false)}
-        />
-      )}
-      {selectedContract && (
-        <ContractDetailModal
-          contract={selectedContract}
-          onClose={() => setSelectedContract(null)}
-          onDeleted={() => { setSelectedContract(null); router.refresh() }}
         />
       )}
     </div>

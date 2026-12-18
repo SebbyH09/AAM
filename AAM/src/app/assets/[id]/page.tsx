@@ -22,14 +22,17 @@ export default async function AssetDetailPage({ params }: PageProps) {
 
   const [
     { data: asset },
-    { data: contracts },
+    { data: linkedContracts },
+    { data: legacyContracts },
     { data: plans },
     { data: records },
     { data: repairs },
     { data: downtime },
   ] = await Promise.all([
     supabase.from('assets').select('*').eq('id', id).single(),
-    supabase.from('service_contracts').select('*').eq('asset_id', id).order('end_date'),
+    // Contracts link instruments through service_contract_assets; older ones use asset_id.
+    supabase.from('service_contracts').select('*, service_contract_assets!inner(asset_id)').eq('service_contract_assets.asset_id', id),
+    supabase.from('service_contracts').select('*').eq('asset_id', id),
     supabase.from('maintenance_plans').select('*').eq('asset_id', id).order('next_due_date'),
     supabase.from('maintenance_records').select('*').eq('asset_id', id).order('performed_date', { ascending: false }),
     supabase.from('repairs').select('*').eq('asset_id', id).order('reported_date', { ascending: false }),
@@ -37,6 +40,10 @@ export default async function AssetDetailPage({ params }: PageProps) {
   ])
 
   if (!asset) notFound()
+
+  const contracts = [
+    ...new Map([...(linkedContracts ?? []), ...(legacyContracts ?? [])].map((c) => [c.id, c])).values(),
+  ].sort((a, b) => a.end_date.localeCompare(b.end_date))
 
   const [{ data: group }, { data: groupMembers }] = asset.group_id
     ? await Promise.all([
@@ -267,7 +274,7 @@ export default async function AssetDetailPage({ params }: PageProps) {
                 contracts.map((c) => {
                   const badge = dueStatusBadge(c.end_date)
                   return (
-                    <div key={c.id} className="hover-row px-6 py-3">
+                    <Link key={c.id} href={`/contracts/${c.id}`} className="hover-row block px-6 py-3">
                       <div className="flex items-center justify-between">
                         <p className="text-sm font-medium text-gray-900">{c.vendor_name}</p>
                         <div className="flex gap-2">
@@ -279,12 +286,9 @@ export default async function AssetDetailPage({ params }: PageProps) {
                         {c.contract_type.replace('_', ' ')} • {formatDate(c.start_date)} – {formatDate(c.end_date)}
                       </p>
                       {c.file_name && (
-                        <a href={c.file_url ?? '#'} target="_blank" rel="noopener noreferrer"
-                          className="text-xs text-blue-600 hover:underline mt-1 inline-block">
-                          📎 {c.file_name}
-                        </a>
+                        <span className="text-xs text-blue-600 mt-1 inline-block">📎 {c.file_name}</span>
                       )}
-                    </div>
+                    </Link>
                   )
                 })
               ) : (
