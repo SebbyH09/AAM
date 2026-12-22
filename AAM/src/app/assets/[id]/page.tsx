@@ -4,11 +4,11 @@ import { Badge } from '@/components/ui/Badge'
 import { formatDate, formatCurrency, statusColor, dueStatusBadge } from '@/lib/utils'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { Edit, Plus, FileText, Wrench, ClipboardList, Clock, Zap, Ruler, Wifi, Droplets, Wind, Thermometer, Tag, Factory, Box, Hash, Layers, ChevronRight } from 'lucide-react'
+import { Edit, Plus, FileText, Zap, Ruler, Wifi, Droplets, Wind, Thermometer, Tag, Factory, Box, Hash, Layers, ChevronRight } from 'lucide-react'
 import DeleteAssetButton from './DeleteAssetButton'
 import DeactivateAssetButton from './DeactivateAssetButton'
 import AssetDocumentsSection from './AssetDocumentsSection'
-import AddOneTimePmButton from './AddOneTimePmButton'
+import AssetActivitySections from './AssetActivitySections'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,21 +22,29 @@ export default async function AssetDetailPage({ params }: PageProps) {
 
   const [
     { data: asset },
-    { data: contracts },
+    { data: linkedContracts },
+    { data: legacyContracts },
     { data: plans },
     { data: records },
     { data: repairs },
     { data: downtime },
   ] = await Promise.all([
     supabase.from('assets').select('*').eq('id', id).single(),
-    supabase.from('service_contracts').select('*').eq('asset_id', id).order('end_date'),
+    // Contracts link instruments through service_contract_assets; older ones use asset_id.
+    supabase.from('service_contracts').select('*, service_contract_assets!inner(asset_id)').eq('service_contract_assets.asset_id', id),
+    supabase.from('service_contracts').select('*').eq('asset_id', id),
     supabase.from('maintenance_plans').select('*').eq('asset_id', id).order('next_due_date'),
-    supabase.from('maintenance_records').select('*').eq('asset_id', id).order('performed_date', { ascending: false }),
+    supabase.from('maintenance_records').select('*, maintenance_plans(name)').eq('asset_id', id).order('performed_date', { ascending: false }),
     supabase.from('repairs').select('*').eq('asset_id', id).order('reported_date', { ascending: false }),
     supabase.from('downtime_events').select('*').eq('asset_id', id).order('start_time', { ascending: false }).limit(10),
   ])
 
   if (!asset) notFound()
+
+  const contracts = [
+    ...new Map([...(linkedContracts ?? []), ...(legacyContracts ?? [])].map((c) => [c.id, c])).values(),
+  // Soonest expiry first; contracts marked "won't renew" go last, as on the contracts list.
+  ].sort((a, b) => Number(!!a.non_renewal_at) - Number(!!b.non_renewal_at) || a.end_date.localeCompare(b.end_date))
 
   const [{ data: group }, { data: groupMembers }] = asset.group_id
     ? await Promise.all([
@@ -267,24 +275,30 @@ export default async function AssetDetailPage({ params }: PageProps) {
                 contracts.map((c) => {
                   const badge = dueStatusBadge(c.end_date)
                   return (
-                    <div key={c.id} className="hover-row px-6 py-3">
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm font-medium text-gray-900">{c.vendor_name}</p>
-                        <div className="flex gap-2">
+                    <Link
+                      key={c.id}
+                      href={`/contracts/${c.id}`}
+                      className={`hover-row group block px-6 py-3 ${c.non_renewal_at ? 'opacity-60' : ''}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-medium text-gray-900 group-hover:text-blue-700">
+                          {c.vendor_name}
+                          {c.contract_number && <span className="font-normal text-gray-400"> #{c.contract_number}</span>}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          {c.non_renewal_at && <Badge className="bg-gray-200 text-gray-700">won&apos;t renew</Badge>}
                           <Badge className={statusColor(c.status)}>{c.status}</Badge>
                           <Badge className={badge.color}>{badge.label}</Badge>
+                          <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-blue-500" />
                         </div>
                       </div>
                       <p className="text-xs text-gray-500 mt-1">
                         {c.contract_type.replace('_', ' ')} • {formatDate(c.start_date)} – {formatDate(c.end_date)}
                       </p>
                       {c.file_name && (
-                        <a href={c.file_url ?? '#'} target="_blank" rel="noopener noreferrer"
-                          className="text-xs text-blue-600 hover:underline mt-1 inline-block">
-                          📎 {c.file_name}
-                        </a>
+                        <span className="text-xs text-blue-600 mt-1 inline-block">📎 {c.file_name}</span>
                       )}
-                    </div>
+                    </Link>
                   )
                 })
               ) : (
@@ -293,130 +307,14 @@ export default async function AssetDetailPage({ params }: PageProps) {
             </div>
           </section>
 
-          {/* Maintenance Plans */}
-          <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <ClipboardList className="h-5 w-5 text-green-600" />
-                <h2 className="font-semibold text-gray-900">Maintenance Plans</h2>
-              </div>
-              <div className="flex items-center gap-4">
-                <AddOneTimePmButton
-                  assetId={id}
-                  assetName={asset.name}
-                  group={group ? { name: group.name, assetIds: [id, ...(groupMembers ?? []).map((m) => m.id)] } : undefined}
-                />
-                <Link
-                  href={`/maintenance/new?asset_id=${id}`}
-                  className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
-                >
-                  <Plus className="h-4 w-4" /> Add Plan
-                </Link>
-              </div>
-            </div>
-            <div className="divide-y divide-gray-100">
-              {plans && plans.length > 0 ? (
-                plans.map((p) => {
-                  const badge = p.is_active
-                    ? dueStatusBadge(p.next_due_date)
-                    : p.frequency === 'one_time' && p.last_performed_date
-                      ? { label: 'Completed', color: 'bg-green-100 text-green-800' }
-                      : { label: 'Inactive', color: 'bg-gray-100 text-gray-600' }
-                  return (
-                    <div key={p.id} className="hover-row px-6 py-3">
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm font-medium text-gray-900">{p.name}</p>
-                        <div className="flex gap-2">
-                          <Badge className={statusColor(p.priority)}>{p.priority}</Badge>
-                          <Badge className={badge.color}>{badge.label}</Badge>
-                        </div>
-                      </div>
-                      <p className="text-xs text-gray-500 mt-1">
-                        {p.frequency === 'one_time'
-                          ? p.last_performed_date
-                            ? `One-time • Performed ${formatDate(p.last_performed_date)}`
-                            : `One-time • Due ${formatDate(p.next_due_date)}`
-                          : `${p.frequency.replace('_', ' ')} • Next due ${formatDate(p.next_due_date)}`}
-                      </p>
-                    </div>
-                  )
-                })
-              ) : (
-                <p className="px-6 py-4 text-sm text-gray-400">No maintenance plans.</p>
-              )}
-            </div>
-          </section>
-
-          {/* Repairs */}
-          <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <Wrench className="h-5 w-5 text-red-600" />
-                <h2 className="font-semibold text-gray-900">Repairs</h2>
-              </div>
-              <Link
-                href={`/repairs/new?asset_id=${id}`}
-                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
-              >
-                <Plus className="h-4 w-4" /> Log
-              </Link>
-            </div>
-            <div className="divide-y divide-gray-100">
-              {repairs && repairs.length > 0 ? (
-                repairs.slice(0, 5).map((r) => (
-                  <div key={r.id} className="hover-row px-6 py-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium text-gray-900 truncate pr-2">{r.description}</p>
-                      <Badge className={statusColor(r.status)}>{r.status.replace('_', ' ')}</Badge>
-                    </div>
-                    <p className="text-xs text-gray-500 mt-1">
-                      {formatDate(r.reported_date)}
-                      {r.total_cost != null && ` • ${formatCurrency(r.total_cost)}`}
-                    </p>
-                  </div>
-                ))
-              ) : (
-                <p className="px-6 py-4 text-sm text-gray-400">No repairs logged.</p>
-              )}
-            </div>
-          </section>
-
-          {/* Maintenance History */}
-          <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <Clock className="h-5 w-5 text-purple-600" />
-                <h2 className="font-semibold text-gray-900">Maintenance History</h2>
-              </div>
-              {records && records.length > 0 && (
-                <Link
-                  href={`/assets/${id}/maintenance-history`}
-                  className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
-                >
-                  View All ({records.length})
-                </Link>
-              )}
-            </div>
-            <div className="divide-y divide-gray-100">
-              {records && records.length > 0 ? (
-                records.slice(0, 5).map((r) => (
-                  <div key={r.id} className="hover-row px-6 py-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium text-gray-900">{r.type}</p>
-                      <Badge className={statusColor(r.status)}>{r.status.replace('_', ' ')}</Badge>
-                    </div>
-                    <p className="text-xs text-gray-500 mt-1">
-                      {formatDate(r.performed_date)} • By {r.performed_by}
-                      {r.cost != null && ` • ${formatCurrency(r.cost)}`}
-                    </p>
-                    {r.description && <p className="text-xs text-gray-600 mt-0.5 truncate">{r.description}</p>}
-                  </div>
-                ))
-              ) : (
-                <p className="px-6 py-4 text-sm text-gray-400">No maintenance records.</p>
-              )}
-            </div>
-          </section>
+          {/* Maintenance plans, repairs and history: each row opens its details */}
+          <AssetActivitySections
+            asset={{ id, name: asset.name, asset_tag: asset.asset_tag, serial_number: asset.serial_number, model: asset.model }}
+            group={group ? { name: group.name, assetIds: [id, ...(groupMembers ?? []).map((m) => m.id)] } : undefined}
+            plans={plans ?? []}
+            repairs={repairs ?? []}
+            records={records ?? []}
+          />
         </div>
 
         {/* Notes */}

@@ -169,7 +169,7 @@ export default async function AssetGroupPage({ params }: PageProps) {
             <div className="divide-y divide-gray-100">
               {contracts.size > 0 ? (
                 [...contracts.values()].map((c) => (
-                  <Link key={c.id} href={`/contracts/${c.id}/edit`} className="hover-row block px-6 py-3">
+                  <Link key={c.id} href={`/contracts/${c.id}`} className="hover-row block px-6 py-3">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-medium text-gray-900">
                         {c.vendor_name}

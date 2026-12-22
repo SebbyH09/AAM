@@ -4,14 +4,11 @@ import { useState, useMemo, useEffect } from 'react'
 import { Badge } from '@/components/ui/Badge'
 import { formatDate, formatCurrency, statusColor, dueStatusBadge, getDueStatus } from '@/lib/utils'
 import Link from 'next/link'
-import { Search, ClipboardList, Pointer, AlertTriangle, Plus, Minus, Clock, MapPin, Package, X, Trash2, Power, Box, Tag, Layers, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
-import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
-import { Button } from '@/components/ui/Button'
+import { Search, ClipboardList, Pointer, AlertTriangle, Plus, Minus, Clock, MapPin, Package, Box, Tag, Layers, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import LogMaintenanceModal from './LogMaintenanceModal'
-import AddServiceReportModal from '../contracts/AddServiceReportModal'
+import PlanDetailModal from './PlanDetailModal'
 import EquipmentDetailModal from './EquipmentDetailModal'
-import { ChecklistProgress, PlanChecklist } from '@/components/PlanChecklist'
+import { ChecklistProgress } from '@/components/PlanChecklist'
 import { ChecklistStep, checklistProgress, parseChecklist, toJson } from '@/lib/checklist'
 import type { Json } from '@/types/database'
 
@@ -109,19 +106,10 @@ export default function MaintenanceClient({ plans, groups }: MaintenanceClientPr
   const [detailPlan, setDetailPlan] = useState<Plan | null>(null)
   const [expandedAssets, setExpandedAssets] = useState<Set<string>>(new Set())
   const [equipmentAssetId, setEquipmentAssetId] = useState<string | null>(null)
-  const [showAddReport, setShowAddReport] = useState(false)
-  const [planReports, setPlanReports] = useState<any[]>([])
-  const [loadingReports, setLoadingReports] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  const [deactivating, setDeactivating] = useState(false)
-  const [actionError, setActionError] = useState('')
   const [groupBy, setGroupBy] = useState<GroupBy>('asset')
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set())
   // Steps ticked in this visit, shown until the next server refresh brings them back in `plans`.
   const [checklistEdits, setChecklistEdits] = useState<Record<string, ChecklistStep[]>>({})
-  const supabase = createClient()
-  const router = useRouter()
 
   useEffect(() => setChecklistEdits({}), [plans])
 
@@ -142,69 +130,6 @@ export default function MaintenanceClient({ plans, groups }: MaintenanceClientPr
   const stepsOf = (plan: Plan) => checklistEdits[plan.id] ?? parseChecklist(plan.checklist)
   // The log modal needs the latest ticks, including ones made since the page loaded.
   const withLatestSteps = (plan: Plan): Plan => ({ ...plan, checklist: toJson(stepsOf(plan)) })
-
-  useEffect(() => {
-    if (detailPlan) {
-      loadPlanReports(detailPlan.id)
-    } else {
-      setPlanReports([])
-    }
-  }, [detailPlan?.id])
-
-  async function loadPlanReports(planId: string) {
-    setLoadingReports(true)
-    const { data } = await supabase
-      .from('service_reports')
-      .select('id, report_date, technician, type, summary, findings, cost, status, file_name')
-      .eq('maintenance_plan_id', planId)
-      .order('report_date', { ascending: false })
-    setPlanReports(data ?? [])
-    setLoadingReports(false)
-  }
-
-  async function handleDeletePlan() {
-    if (!detailPlan) return
-    setDeleting(true)
-    setActionError('')
-    const { error } = await supabase.from('maintenance_plans').delete().eq('id', detailPlan.id)
-    if (error) {
-      setActionError(error.message)
-      setDeleting(false)
-      return
-    }
-    setDetailPlan(null)
-    setShowDeleteConfirm(false)
-    router.refresh()
-  }
-
-  async function handleToggleActive() {
-    if (!detailPlan) return
-    setDeactivating(true)
-    setActionError('')
-    const { error } = await supabase.from('maintenance_plans').update({ is_active: !detailPlan.is_active }).eq('id', detailPlan.id)
-    if (error) {
-      setActionError(error.message)
-      setDeactivating(false)
-      return
-    }
-    setDetailPlan(null)
-    router.refresh()
-  }
-
-  async function handleRemovePart(partIndex: number) {
-    if (!detailPlan || !detailPlan.parts) return
-    const updatedParts = detailPlan.parts.filter((_, i) => i !== partIndex)
-    const { error } = await supabase
-      .from('maintenance_plans')
-      .update({ parts: updatedParts.length > 0 ? updatedParts : null })
-      .eq('id', detailPlan.id)
-    if (error) {
-      setActionError(error.message)
-      return
-    }
-    setDetailPlan({ ...detailPlan, parts: updatedParts.length > 0 ? updatedParts : null })
-    router.refresh()
-  }
 
   const groupNames = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups])
 
@@ -827,247 +752,15 @@ export default function MaintenanceClient({ plans, groups }: MaintenanceClientPr
         />
       )}
 
-      {showAddReport && detailPlan && (
-        <AddServiceReportModal
-          maintenancePlanId={detailPlan.id}
-          assetId={detailPlan.asset_id}
-          assetName={detailPlan.assets?.name ?? undefined}
-          onClose={() => setShowAddReport(false)}
-          onSaved={() => loadPlanReports(detailPlan.id)}
-        />
-      )}
 
-      {/* Plan Detail Modal */}
       {detailPlan && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setDetailPlan(null)} />
-          <div className="relative w-full max-w-2xl rounded-xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-              <div>
-                <h2 className="text-lg font-semibold text-gray-900">{detailPlan.name}</h2>
-                <p className="text-sm text-gray-500">{detailPlan.assets?.name ?? 'Unassigned Asset'}</p>
-              </div>
-              <button onClick={() => setDetailPlan(null)} className="rounded-lg p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="max-h-[80vh] overflow-y-auto px-6 py-5 space-y-5">
-              {/* Status badges */}
-              <div className="flex items-center gap-2 flex-wrap">
-                <Badge className={statusColor(detailPlan.priority)}>{detailPlan.priority}</Badge>
-                {dueStatusBadge(detailPlan.next_due_date) && (
-                  <Badge className={dueStatusBadge(detailPlan.next_due_date).color}>
-                    {dueStatusBadge(detailPlan.next_due_date).label}
-                  </Badge>
-                )}
-                <Badge className={detailPlan.is_active ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'}>
-                  {detailPlan.is_active ? 'Active' : 'Inactive'}
-                </Badge>
-              </div>
-
-              {/* Description */}
-              {detailPlan.description && (
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1">Description</h4>
-                  <p className="text-sm text-gray-700">{detailPlan.description}</p>
-                </div>
-              )}
-
-              {/* Details Grid */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1">Frequency</h4>
-                  <p className="text-sm text-gray-700 capitalize">
-                    {detailPlan.frequency.replace('_', ' ')}
-                    {detailPlan.frequency === 'custom' && detailPlan.frequency_days && ` (every ${detailPlan.frequency_days} days)`}
-                  </p>
-                </div>
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1">Assigned To</h4>
-                  <p className="text-sm text-gray-700">{detailPlan.assigned_to ?? '—'}</p>
-                </div>
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1">Next Due Date</h4>
-                  <p className="text-sm text-gray-700">{formatDate(detailPlan.next_due_date)}</p>
-                </div>
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1">Last Performed</h4>
-                  <p className="text-sm text-gray-700">{formatDate(detailPlan.last_performed_date)}</p>
-                </div>
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1">Est. Duration</h4>
-                  <p className="text-sm text-gray-700">{detailPlan.estimated_duration_hours ? `${detailPlan.estimated_duration_hours} hours` : '—'}</p>
-                </div>
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1">Est. Cost</h4>
-                  <p className="text-sm text-gray-700">{formatCurrency(detailPlan.estimated_cost)}</p>
-                </div>
-              </div>
-
-              {/* Steps */}
-              {stepsOf(detailPlan).length > 0 && (
-                <PlanChecklist
-                  planId={detailPlan.id}
-                  steps={stepsOf(detailPlan)}
-                  onChange={(steps) => setChecklistEdits((prev) => ({ ...prev, [detailPlan.id]: steps }))}
-                />
-              )}
-
-              {/* Parts Section */}
-              {detailPlan.parts && detailPlan.parts.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-2">Required Parts</h4>
-                  <div className="rounded-lg border border-gray-200 overflow-hidden">
-                    <table className="min-w-full divide-y divide-gray-100">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Part Name</th>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Qty</th>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Part #</th>
-                          <th className="px-4 py-2 text-right text-xs font-medium text-gray-500"><span className="sr-only">Remove</span></th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-50">
-                        {detailPlan.parts.map((part, i) => (
-                          <tr key={i}>
-                            <td className="px-4 py-2 text-sm text-gray-700">{part.name}</td>
-                            <td className="px-4 py-2 text-sm text-gray-600">{part.quantity ?? 1}</td>
-                            <td className="px-4 py-2 text-sm text-gray-500">{part.part_number ?? '—'}</td>
-                            <td className="px-4 py-2 text-right">
-                              <button
-                                onClick={() => handleRemovePart(i)}
-                                className="p-1 text-red-400 hover:text-red-600"
-                                title="Remove part"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* Service Reports Section */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <h4 className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-gray-500">
-                    <ClipboardList className="h-4 w-4" />
-                    Service Reports ({planReports.length})
-                  </h4>
-                  <button
-                    onClick={() => setShowAddReport(true)}
-                    className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Add Report
-                  </button>
-                </div>
-
-                {loadingReports ? (
-                  <p className="text-sm text-gray-400">Loading reports...</p>
-                ) : planReports.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-gray-300 py-4 text-center">
-                    <p className="text-sm text-gray-500">No service reports yet</p>
-                    <button
-                      onClick={() => setShowAddReport(true)}
-                      className="mt-1 text-sm text-blue-600 hover:text-blue-800"
-                    >
-                      Add the first report
-                    </button>
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-gray-200 overflow-hidden">
-                    <table className="min-w-full divide-y divide-gray-100">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Date</th>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Technician</th>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Summary</th>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Status</th>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-gray-500">Cost</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-50">
-                        {planReports.map((r: any) => (
-                          <tr key={r.id} className="hover:bg-blue-100">
-                            <td className="px-4 py-2 text-sm text-gray-700">{formatDate(r.report_date)}</td>
-                            <td className="px-4 py-2 text-sm text-gray-700">{r.technician || '—'}</td>
-                            <td className="px-4 py-2 text-sm text-gray-700 max-w-[200px] truncate">{r.summary || r.file_name || '—'}</td>
-                            <td className="px-4 py-2">
-                              <Badge className={
-                                r.status === 'completed' ? 'bg-green-100 text-green-800' :
-                                r.status === 'requires_followup' ? 'bg-orange-100 text-orange-800' :
-                                'bg-gray-100 text-gray-700'
-                              }>
-                                {r.status.replace(/_/g, ' ')}
-                              </Badge>
-                            </td>
-                            <td className="px-4 py-2 text-sm text-gray-600">{formatCurrency(r.cost)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              {/* Actions */}
-              {actionError && (
-                <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-700">{actionError}</div>
-              )}
-              <div className="flex gap-3 pt-2 border-t border-gray-100 flex-wrap">
-                <button
-                  onClick={() => { setDetailPlan(null); setLoggingPlan(withLatestSteps(detailPlan)) }}
-                  className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors"
-                >
-                  <Pointer className="h-4 w-4" />
-                  Log Maintenance
-                </button>
-                <button
-                  onClick={() => setShowAddReport(true)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add Service Report
-                </button>
-                <Link
-                  href={`/maintenance/${detailPlan.id}/edit`}
-                  className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-                >
-                  Edit Plan
-                </Link>
-                <Button variant="outline" loading={deactivating} onClick={handleToggleActive}>
-                  <Power className="mr-2 h-4 w-4" />
-                  {detailPlan.is_active ? 'Deactivate' : 'Reactivate'}
-                </Button>
-                <Button variant="danger" onClick={() => setShowDeleteConfirm(true)}>
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete
-                </Button>
-              </div>
-
-              {/* Delete Confirmation */}
-              {showDeleteConfirm && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-4 space-y-3">
-                  <p className="text-sm text-red-700">
-                    Are you sure you want to delete <strong>{detailPlan.name}</strong>? This action cannot be undone.
-                  </p>
-                  <div className="flex gap-3">
-                    <Button variant="danger" loading={deleting} onClick={handleDeletePlan}>
-                      Delete Plan
-                    </Button>
-                    <Button variant="outline" onClick={() => setShowDeleteConfirm(false)}>
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <PlanDetailModal
+          plan={detailPlan}
+          steps={stepsOf(detailPlan)}
+          onStepsChange={(steps) => setChecklistEdits((prev) => ({ ...prev, [detailPlan.id]: steps }))}
+          onClose={() => setDetailPlan(null)}
+          onLogMaintenance={() => { setDetailPlan(null); setLoggingPlan(withLatestSteps(detailPlan)) }}
+        />
       )}
     </div>
   )

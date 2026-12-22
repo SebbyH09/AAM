@@ -38,6 +38,22 @@ export interface IngestResult {
   requisitions: IngestedRequisition[]
   /** Requisition numbers already on file (email received twice). */
   duplicates: string[]
+  /** Requisition numbers someone deleted; emails about them are skipped. */
+  deleted: string[]
+}
+
+/**
+ * True if the requisition was deleted on the Requisitions page. Treated as not
+ * deleted if the add_order_price_edits_and_requisition_deletes migration has
+ * not been run yet.
+ */
+async function wasDeleted(supabase: SupabaseClient, requisitionNumber: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('inv_deleted_requisitions')
+    .select('requisition_number')
+    .eq('requisition_number', requisitionNumber)
+    .maybeSingle()
+  return !error && !!data
 }
 
 type ItemMatch = { itemId: string; variant: string; price: number }
@@ -113,7 +129,7 @@ export async function ingestRequisitionEmail(
   if (!parsed) return null
 
   const index = await loadCatalogIndex(supabase)
-  const result: IngestResult = { requisitions: [], duplicates: [] }
+  const result: IngestResult = { requisitions: [], duplicates: [], deleted: [] }
   const receivedAt = input.receivedAt ? new Date(input.receivedAt).toISOString() : new Date().toISOString()
   const submitter = splitPersonName(parsed.submitted_by)
 
@@ -126,6 +142,15 @@ export async function ingestRequisitionEmail(
     if (existing) {
       result.duplicates.push(req.requisition_number)
       continue
+    }
+    if (await wasDeleted(supabase, req.requisition_number)) {
+      // Emails about a deleted requisition stay out. Pasting it in by hand is
+      // deliberate, so that brings it back.
+      if (input.source !== 'manual') {
+        result.deleted.push(req.requisition_number)
+        continue
+      }
+      await supabase.from('inv_deleted_requisitions').delete().eq('requisition_number', req.requisition_number)
     }
 
     const reqRow = {

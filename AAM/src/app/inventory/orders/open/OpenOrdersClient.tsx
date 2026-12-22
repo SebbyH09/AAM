@@ -2,11 +2,11 @@
 
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowDown, ArrowUp, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Pencil, Search, X } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { cn, formatDate } from '@/lib/utils'
-import { createRankedFilter } from '@/lib/inventory/ordersShared'
+import { createRankedFilter, formatMoney } from '@/lib/inventory/ordersShared'
 import type { InvOrder, InvOrderItem } from '@/types/inventory'
 
 type SortField = 'createdAt' | 'orderNumber' | 'status' | 'itemCount'
@@ -30,6 +30,10 @@ function itemStatus(i: InvOrderItem) {
   return { label: 'Pending', cls: 'bg-gray-100 text-gray-700', row: '' }
 }
 
+function orderTotal(order: InvOrder): number {
+  return (order.inv_order_items ?? []).reduce((s, i) => s + (Number(i.cost) || 0) * (Number(i.quantity_ordered) || 0), 0)
+}
+
 export default function OpenOrdersClient({ orders, error }: { orders: InvOrder[]; error: string | null }) {
   const router = useRouter()
   const [query, setQuery] = useState('')
@@ -43,7 +47,21 @@ export default function OpenOrdersClient({ orders, error }: { orders: InvOrder[]
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const live = useMemo(() => orders.filter((o) => !removed.has(o.id)), [orders, removed])
+  // Price editing: one order at a time. Values are the typed strings by line id.
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [priceDraft, setPriceDraft] = useState<Record<string, string>>({})
+  const [priceNote, setPriceNote] = useState('')
+  const [updateInventoryPrice, setUpdateInventoryPrice] = useState(true)
+  const [savingPrices, setSavingPrices] = useState(false)
+  const [priceError, setPriceError] = useState<string | null>(null)
+  const [priceMsg, setPriceMsg] = useState<{ orderId: string; text: string } | null>(null)
+  // Orders as last saved here, shown until the server refresh brings new data.
+  const [saved, setSaved] = useState<{ base: InvOrder[]; byId: Record<string, InvOrder> }>({ base: orders, byId: {} })
+  const savedOrders = useMemo(() => (saved.base === orders ? saved.byId : {}), [saved, orders])
+
+  const live = useMemo(() => orders.filter((o) => !removed.has(o.id)).map((o) => savedOrders[o.id] ?? o),
+    [orders, removed, savedOrders],
+  )
 
   // Ranked fuzzy matcher over order number, creator and item names.
   const matcher = useMemo(
@@ -83,6 +101,59 @@ export default function OpenOrdersClient({ orders, error }: { orders: InvOrder[]
       return direction === 'asc' ? cmp : -cmp
     })
   }, [live, matcher, query, status, sortField, direction])
+
+  function startEditing(order: InvOrder) {
+    setEditingId(order.id)
+    setPriceDraft(
+      Object.fromEntries((order.inv_order_items ?? []).map((i) => [i.id, (Number(i.cost) || 0).toFixed(2)])),
+    )
+    setPriceNote('')
+    setUpdateInventoryPrice(true)
+    setPriceError(null)
+    setPriceMsg(null)
+  }
+
+  async function savePrices(order: InvOrder) {
+    const prices = (order.inv_order_items ?? []).map((i) => ({ orderItemId: i.id, cost: priceDraft[i.id] ?? '' }))
+    const bad = prices.find((p) => p.cost.trim() === '' || !Number.isFinite(Number(p.cost)) || Number(p.cost) < 0)
+    if (bad) {
+      setPriceError('Enter a price of 0 or more for every line.')
+      return
+    }
+    setSavingPrices(true)
+    setPriceError(null)
+    try {
+      const res = await fetch(`/api/inventory/orders/${order.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prices: prices.map((p) => ({ ...p, cost: Number(p.cost) })),
+          updateInventoryPrice,
+          note: priceNote.trim(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setPriceError(data.message || 'Failed to update prices.')
+        return
+      }
+      if (data.order) setSaved({ base: orders, byId: { ...savedOrders, [order.id]: data.order as InvOrder } })
+      setPriceMsg({
+        orderId: order.id,
+        text:
+          data.message +
+          (data.migrationNeeded
+            ? '. Run the add_order_price_edits_and_requisition_deletes.sql migration so the original price is kept and receiving uses the new one.'
+            : ''),
+      })
+      setEditingId(null)
+      router.refresh()
+    } catch {
+      setPriceError('Network error. Please try again.')
+    } finally {
+      setSavingPrices(false)
+    }
+  }
 
   function openDelete(order: InvOrder) {
     setPending(order)
@@ -185,6 +256,18 @@ export default function OpenOrdersClient({ orders, error }: { orders: InvOrder[]
                   <span>{formatDate(order.created_at)}</span>
                   <span>by {order.created_by}</span>
                   {order.expected_delivery_date && <span>Expected {formatDate(order.expected_delivery_date)}</span>}
+                  <span className="font-medium text-gray-700">Total {formatMoney(orderTotal(order))}</span>
+                  {editingId !== order.id && (
+                    <button
+                      type="button"
+                      onClick={() => startEditing(order)}
+                      title="Change prices on this order"
+                      className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit prices
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openDelete(order)}
@@ -206,6 +289,8 @@ export default function OpenOrdersClient({ orders, error }: { orders: InvOrder[]
                       <th className="px-4 py-2 text-right font-medium">Ordered</th>
                       <th className="px-4 py-2 text-right font-medium">Received</th>
                       <th className="px-4 py-2 text-right font-medium">Remaining</th>
+                      <th className="px-4 py-2 text-right font-medium">Unit price</th>
+                      <th className="px-4 py-2 text-right font-medium">Line total</th>
                       <th className="px-4 py-2 font-medium">Status</th>
                     </tr>
                   </thead>
@@ -226,6 +311,41 @@ export default function OpenOrdersClient({ orders, error }: { orders: InvOrder[]
                           <td className="px-4 py-2 text-right">{item.quantity_ordered}</td>
                           <td className="px-4 py-2 text-right">{item.quantity_received}</td>
                           <td className="px-4 py-2 text-right">{item.quantity_ordered - item.quantity_received}</td>
+                          <td className="whitespace-nowrap px-4 py-2 text-right">
+                            {editingId === order.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <span className="text-gray-400">$</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  inputMode="decimal"
+                                  value={priceDraft[item.id] ?? ''}
+                                  onChange={(e) => setPriceDraft((d) => ({ ...d, [item.id]: e.target.value }))}
+                                  aria-label={`Unit price for ${item.item_name}`}
+                                  className="w-24 rounded-md border border-gray-300 px-2 py-1 text-right text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                />
+                              </div>
+                            ) : (
+                              <>
+                                {formatMoney(Number(item.cost) || 0)}
+                                {item.cost_updated_at && item.original_cost != null && Number(item.original_cost) !== Number(item.cost) && (
+                                  <span
+                                    className="block text-xs text-gray-400"
+                                    title={`Changed ${formatDate(item.cost_updated_at)}${item.cost_updated_by ? ` by ${item.cost_updated_by}` : ''}`}
+                                  >
+                                    was {formatMoney(Number(item.original_cost))}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2 text-right font-medium text-gray-900">
+                            {formatMoney(
+                              (editingId === order.id ? Number(priceDraft[item.id]) || 0 : Number(item.cost) || 0) *
+                                item.quantity_ordered,
+                            )}
+                          </td>
                           <td className="px-4 py-2">
                             <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', s.cls)}>{s.label}</span>
                           </td>
@@ -235,6 +355,44 @@ export default function OpenOrdersClient({ orders, error }: { orders: InvOrder[]
                   </tbody>
                 </table>
               </div>
+              {editingId === order.id && (
+                <div className="space-y-3 border-t border-gray-200 bg-blue-50/40 px-4 py-3">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      value={priceNote}
+                      onChange={(e) => setPriceNote(e.target.value)}
+                      placeholder="Note (optional), e.g. updated quote #Q-1234"
+                      className="w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:max-w-sm"
+                    />
+                    <label className="flex items-center gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={updateInventoryPrice}
+                        onChange={(e) => setUpdateInventoryPrice(e.target.checked)}
+                        className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      Also update the item&apos;s inventory price
+                    </label>
+                  </div>
+                  <p className="text-xs text-gray-500">
+                    New prices apply to this order and are used when its items are received. Lines ordered as an alternate
+                    product never change the inventory price.
+                  </p>
+                  {priceError && <p className="text-sm text-red-600">{priceError}</p>}
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => savePrices(order)} loading={savingPrices}>
+                      Save prices
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setEditingId(null)} disabled={savingPrices}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {priceMsg?.orderId === order.id && (
+                <div className="border-t border-green-200 bg-green-50 px-4 py-2 text-sm text-green-800">{priceMsg.text}</div>
+              )}
             </div>
           ))}
         </div>

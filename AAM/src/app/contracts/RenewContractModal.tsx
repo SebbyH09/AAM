@@ -29,6 +29,7 @@ interface Contract {
   notes: string | null
   asset_id: string | null
   service_contract_assets?: LinkedAsset[]
+  non_renewal_at?: string | null
 }
 
 interface RenewContractModalProps {
@@ -129,6 +130,20 @@ export default function RenewContractModal({ contract, onClose, onRenewed }: Ren
       setError(updateError.message)
       setLoading(false)
       return
+    }
+
+    // Renewing overrides an earlier "won't renew" decision. Only touch these
+    // columns when the flag is set, so this works before that migration runs.
+    if (contract.non_renewal_at) {
+      const { error: flagError } = await supabase
+        .from('service_contracts')
+        .update({ non_renewal_at: null, non_renewal_reason: null })
+        .eq('id', contract.id)
+      if (flagError) {
+        setError(flagError.message)
+        setLoading(false)
+        return
+      }
     }
 
     router.refresh()

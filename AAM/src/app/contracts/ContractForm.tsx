@@ -150,7 +150,8 @@ export default function ContractForm({ assets, groups, contract, defaultAssetIds
       }
     }
 
-    router.push('/contracts')
+    // Land on the contract's page so documents and reports can be dropped in.
+    router.push(contractId ? `/contracts/${contractId}` : '/contracts')
     router.refresh()
   }
 

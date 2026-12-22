@@ -20,6 +20,8 @@ interface AddServiceReportModalProps {
   assetId?: string | null
   assetName?: string
   linkedAssets?: LinkedAssetOption[]
+  // Files dropped somewhere else (e.g. on the contract page) to stage on open.
+  initialFiles?: File[]
   onClose: () => void
   onSaved?: () => void
 }
@@ -73,20 +75,35 @@ function stripExtension(name: string): string {
   return name.replace(/\.[^/.]+$/, '')
 }
 
+function validateFile(f: File): string | null {
+  if (!ACCEPTED_TYPES.includes(f.type)) {
+    return `"${f.name}" is an unsupported type. Use PDF, DOC, DOCX, PNG, or JPG.`
+  }
+  if (f.size > MAX_FILE_SIZE) {
+    return `"${f.name}" is too large. Maximum size is 10MB.`
+  }
+  return null
+}
+
 export default function AddServiceReportModal({
   serviceContractId,
   maintenancePlanId,
   assetId,
   assetName,
   linkedAssets,
+  initialFiles,
   onClose,
   onSaved,
 }: AddServiceReportModalProps) {
   const router = useRouter()
   const supabase = createClient()
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [files, setFiles] = useState<File[]>([])
+  const [error, setError] = useState(
+    () => (initialFiles ?? []).map(validateFile).find((e): e is string => !!e) ?? ''
+  )
+  const [files, setFiles] = useState<File[]>(
+    () => (initialFiles ?? []).filter((f) => !validateFile(f))
+  )
   const [dragOver, setDragOver] = useState(false)
   const [showDetails, setShowDetails] = useState(false)
   const [keepOpen, setKeepOpen] = useState(false)
@@ -109,16 +126,6 @@ export default function AddServiceReportModal({
   }
 
   const multiple = files.length > 1
-
-  function validateFile(f: File): string | null {
-    if (!ACCEPTED_TYPES.includes(f.type)) {
-      return `"${f.name}" is an unsupported type. Use PDF, DOC, DOCX, PNG, or JPG.`
-    }
-    if (f.size > MAX_FILE_SIZE) {
-      return `"${f.name}" is too large. Maximum size is 10MB.`
-    }
-    return null
-  }
 
   function addFiles(incoming: FileList | File[]) {
     const list = Array.from(incoming)
