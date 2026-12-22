@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getActor, logHistory } from '@/lib/inventory/server'
 import { isUuid, loadOrder } from '@/lib/inventory/orders'
+import { handleItemRoute, inventoryContext } from '@/lib/inventory/items'
+import { updateOrderPrices, type UpdateOrderPricesBody } from '@/lib/inventory/orderPrices'
 
 export const dynamic = 'force-dynamic'
 
@@ -60,4 +62,18 @@ export async function DELETE(request: Request, { params }: Ctx) {
     console.error('[orders] delete error:', (err as Error).message)
     return NextResponse.json({ message: 'Error deleting order. Please try again.' }, { status: 500 })
   }
+}
+
+/**
+ * PATCH /api/inventory/orders/:id — change prices on an open or partial order.
+ * Body: { prices: [{ orderItemId, cost }], updateInventoryPrice?: boolean, note?: string }
+ */
+export async function PATCH(request: Request, { params }: Ctx) {
+  return handleItemRoute('Could not update the order prices', async () => {
+    const { id } = await params
+    const ctx = await inventoryContext()
+    if (ctx instanceof NextResponse) return ctx
+    const body = ((await request.json().catch(() => null)) ?? {}) as UpdateOrderPricesBody
+    return NextResponse.json(await updateOrderPrices(ctx, id, body))
+  })
 }

@@ -83,7 +83,9 @@ export async function POST(request: Request) {
         if (invItem) {
           const item = invItem as Pick<InvItem, 'id' | 'item' | 'cost' | 'active_quote' | 'active_prepaid'>
           const { previous_quantity, new_quantity } = await adjustQuantity(supabase, item.id, qtyToReceive)
-          const cost = unitCost(item)
+          // A price corrected on the order (e.g. an updated quote) is what this
+          // delivery cost; otherwise the item's current price as before.
+          const cost = orderItem.cost_updated_at ? Number(orderItem.cost) || 0 : unitCost(item)
           await logHistory(supabase, {
             item_id: item.id,
             item_name: item.item,

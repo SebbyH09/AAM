@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { BarChart3, ClipboardPaste, Download, PackagePlus, RefreshCw, Search } from 'lucide-react'
+import { BarChart3, ClipboardPaste, Download, PackagePlus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { cn, formatDate } from '@/lib/utils'
@@ -12,9 +12,11 @@ import type { InvCategory, InvRequisitionCartStatus, InvRequisitionPriceStatus }
 import { comparePeople, displayName, PRICE_STATUS_LABEL, splitPersonName, type NameOrder } from '@/lib/inventory/requisitions/shared'
 import { AddToInventoryModal, type PickableItem } from '@/components/inventory/requisitions/AddToInventoryModal'
 import { PriceReviewModal } from '@/components/inventory/requisitions/PriceReviewModal'
+import { REQUISITIONS_EVENT } from '@/lib/inventory/requisitionCart'
 
 export interface RequisitionLineRow {
   id: string
+  requisition_id: string
   line_number: number | null
   quantity: number | null
   part_number: string | null
@@ -119,6 +121,13 @@ export default function RequisitionsClient({
   const [pasted, setPasted] = useState('')
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<RequisitionLineRow | null>(null)
+  const [deleteScope, setDeleteScope] = useState<'line' | 'requisition'>('requisition')
+  const [deleteReason, setDeleteReason] = useState('')
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  // Hidden right away; the refresh then drops them for good.
+  const [removedIds, setRemovedIds] = useState<Set<string>>(new Set())
 
   const departments = useMemo(
     () => [...new Set(lines.map((l) => l.department).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b)),
@@ -137,6 +146,7 @@ export default function RequisitionsClient({
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
     const out = lines.filter((l) => {
+      if (removedIds.has(l.id)) return false
       if (filter === 'matched' && !l.matched_item_id) return false
       if (filter === 'unmatched' && l.matched_item_id) return false
       if (filter === 'pending' && l.cart_status !== 'pending') return false
@@ -163,12 +173,59 @@ export default function RequisitionsClient({
       out.sort((a, b) => lineAmount(b) - lineAmount(a))
     }
     return out
-  }, [lines, search, filter, department, submitter, sort])
+  }, [lines, search, filter, department, submitter, sort, removedIds])
 
   const total = visible.reduce((s, l) => s + lineAmount(l), 0)
   const matchedCount = lines.filter((l) => l.matched_item_id).length
   const pendingCount = lines.filter((l) => l.cart_status === 'pending').length
   const priceCount = lines.filter((l) => l.price_status === 'pending').length
+
+  const linesOfRequisition = (requisitionId: string) =>
+    lines.filter((l) => l.requisition_id === requisitionId && !removedIds.has(l.id))
+
+  function openDelete(line: RequisitionLineRow) {
+    setDeleting(line)
+    setDeleteScope('requisition')
+    setDeleteReason('')
+    setDeleteError(null)
+  }
+
+  async function confirmDelete() {
+    if (!deleting) return
+    setDeleteBusy(true)
+    setDeleteError(null)
+    const wholeRequisition = deleteScope === 'requisition' || linesOfRequisition(deleting.requisition_id).length <= 1
+    try {
+      const url = wholeRequisition
+        ? `/api/inventory/requisitions/${deleting.requisition_id}`
+        : `/api/inventory/requisitions/lines/${deleting.id}`
+      const res = await fetch(url, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: deleteReason.trim() }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.message || 'Delete failed')
+      const gone = wholeRequisition ? linesOfRequisition(deleting.requisition_id).map((l) => l.id) : [deleting.id]
+      setRemovedIds((s) => new Set([...s, ...gone]))
+      setDeleting(null)
+      setToolMsg({
+        type: 'success',
+        text:
+          data.message +
+          (data.inCart ? `. ${data.inCart} line${data.inCart !== 1 ? 's were' : ' was'} already in the Order Cart; remove ${data.inCart !== 1 ? 'them' : 'it'} there if needed` : '') +
+          (data.remembered === false
+            ? '. Run the add_order_price_edits_and_requisition_deletes.sql migration so later emails about it are skipped'
+            : ''),
+      })
+      window.dispatchEvent(new Event(REQUISITIONS_EVENT))
+      router.refresh()
+    } catch (err) {
+      setDeleteError((err as Error).message)
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
 
   function actionDone(text: string) {
     setAdding(null)
@@ -410,6 +467,7 @@ export default function RequisitionsClient({
                   <th className="px-3 py-2">Department</th>
                   <th className="px-3 py-2">Inventory</th>
                   <th className="px-3 py-2">Price vs inventory</th>
+                  <th className="px-3 py-2"><span className="sr-only">Delete</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -463,6 +521,17 @@ export default function RequisitionsClient({
                       <td className="whitespace-nowrap px-3 py-2">
                         <PriceCell line={l} onReview={() => setReviewing(l)} />
                       </td>
+                      <td className="px-2 py-2">
+                        <button
+                          type="button"
+                          onClick={() => openDelete(l)}
+                          title="Delete requisition"
+                          aria-label={`Delete requisition ${l.inv_requisitions?.requisition_number ?? ''}`}
+                          className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
                     </tr>
                   )
                 })}
@@ -473,7 +542,7 @@ export default function RequisitionsClient({
                     {visible.length} line{visible.length !== 1 ? 's' : ''}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-gray-900">{formatMoney(total)}</td>
-                  <td colSpan={3} />
+                  <td colSpan={4} />
                 </tr>
               </tfoot>
             </table>
@@ -504,6 +573,89 @@ export default function RequisitionsClient({
             </Button>
           </div>
         </div>
+      </Modal>
+
+      <Modal open={!!deleting} onClose={() => setDeleting(null)} title="Delete requisition" size="md">
+        {deleting && (() => {
+          const siblings = linesOfRequisition(deleting.requisition_id)
+          const number = deleting.inv_requisitions?.requisition_number ?? 'this requisition'
+          const whole = deleteScope === 'requisition' || siblings.length <= 1
+          const affected = whole ? siblings : [deleting]
+          const inCart = affected.filter((l) => l.cart_status === 'in_cart').length
+          return (
+            <div className="space-y-4">
+              {siblings.length > 1 ? (
+                <fieldset className="space-y-2">
+                  <legend className="mb-1 text-sm text-gray-600">
+                    Requisition <strong className="text-gray-900">{number}</strong> has {siblings.length} lines. Delete:
+                  </legend>
+                  <label className="flex items-start gap-2 text-sm text-gray-700">
+                    <input
+                      type="radio"
+                      name="delete-scope"
+                      checked={deleteScope === 'requisition'}
+                      onChange={() => setDeleteScope('requisition')}
+                      className="mt-0.5"
+                    />
+                    <span>The whole requisition ({siblings.length} lines, {formatMoney(siblings.reduce((s, l) => s + lineAmount(l), 0))})</span>
+                  </label>
+                  <label className="flex items-start gap-2 text-sm text-gray-700">
+                    <input
+                      type="radio"
+                      name="delete-scope"
+                      checked={deleteScope === 'line'}
+                      onChange={() => setDeleteScope('line')}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      Only this line: {deleting.part_number || deleting.description || 'line'} ({formatMoney(lineAmount(deleting))})
+                    </span>
+                  </label>
+                </fieldset>
+              ) : (
+                <p className="text-sm text-gray-600">
+                  Delete requisition <strong className="text-gray-900">{number}</strong>
+                  {deleting.part_number || deleting.description ? ` (${deleting.part_number || deleting.description})` : ''}?
+                </p>
+              )}
+              <p className="text-sm text-gray-600">
+                {whole
+                  ? 'It will be removed from this page and from analytics, and later emails about it are skipped. Pasting the email in again brings it back.'
+                  : 'The line will be removed from this page and from analytics.'}
+              </p>
+              {inCart > 0 && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                  {affected.length === 1
+                    ? 'This line is'
+                    : inCart === affected.length
+                      ? `All ${inCart} lines are`
+                      : `${inCart} of these lines ${inCart !== 1 ? 'are' : 'is'}`}{' '}
+                  already in the Order Cart and will stay there. Remove {inCart !== 1 ? 'them' : 'it'} from the cart if{' '}
+                  {inCart !== 1 ? 'they' : 'it'} shouldn&apos;t be ordered.
+                </p>
+              )}
+              <label className="block space-y-1 text-sm">
+                <span className="font-medium text-gray-700">Reason (optional)</span>
+                <input
+                  type="text"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="e.g. duplicate, cancelled, not a lab purchase"
+                  className="block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </label>
+              {deleteError && <p className="text-sm text-red-600">{deleteError}</p>}
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setDeleting(null)} disabled={deleteBusy}>
+                  Cancel
+                </Button>
+                <Button variant="danger" onClick={confirmDelete} loading={deleteBusy}>
+                  {whole ? 'Delete requisition' : 'Delete line'}
+                </Button>
+              </div>
+            </div>
+          )
+        })()}
       </Modal>
 
       {adding && (

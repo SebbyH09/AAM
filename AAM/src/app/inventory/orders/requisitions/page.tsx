@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic'
 const LOOKBACK_DAYS = 365
 
 const BASE_COLUMNS =
-  'id, line_number, quantity, part_number, description, date_needed, unit_price, amount, department, gl_account, program, vendor, submitted_by, matched_item_id, matched_variant, cart_status, cart_updated_by, created_at, inv_requisitions(requisition_number, cart_number, submitted_date, source), inv_items(item)'
+  'id, requisition_id, line_number, quantity, part_number, description, date_needed, unit_price, amount, department, gl_account, program, vendor, submitted_by, matched_item_id, matched_variant, cart_status, cart_updated_by, created_at, inv_requisitions(requisition_number, cart_number, submitted_date, source), inv_items(item)'
 /** Added by add_requisition_analytics_and_pricing.sql. */
 const PRICE_COLUMNS =
   'submitted_first_name, submitted_last_name, reference_price, price_difference, price_impact, price_status, price_reviewed_by'

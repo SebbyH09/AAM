@@ -158,6 +158,11 @@ export interface InvOrderItem {
   quantity_ordered: number
   quantity_received: number
   cost: number
+  // From add_order_price_edits_and_requisition_deletes.sql (missing until it is run)
+  /** Price the line was first ordered at, once the price has been changed. */
+  original_cost?: number | null
+  cost_updated_at?: string | null
+  cost_updated_by?: string | null
   sort_order: number
   created_at: string
 }
